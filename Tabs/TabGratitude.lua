@@ -17,6 +17,12 @@ local function GetModeLabel(key)
     return labels[key] or tostring(key or "")
 end
 
+local function SaveGratitudeSnapshot()
+    if ns.SnapshotActiveProfile then
+        ns:SnapshotActiveProfile()
+    end
+end
+
 local function GetActiveGratitudePool()
     local g = ns.db and ns.db.gratitude
     if not g then return {} end
@@ -37,8 +43,11 @@ local function RefreshGratitudeStudio(p6)
     p6.buffBtn:SetText("Buffs: " .. (g.thankBuffs and "|cff81c995ON|r" or "|cfff28b82OFF|r"))
     p6.healBtn:SetText("Heals: " .. (g.thankHeals and "|cff81c995ON|r" or "|cfff28b82OFF|r"))
     p6.resBtn:SetText("Res: " .. (g.thankRes and "|cff81c995ON|r" or "|cfff28b82OFF|r"))
-    p6.specialBtn:SetText("Portals/CDs: " .. (g.thankSpecial and "|cff81c995ON|r" or "|cfff28b82OFF|r"))
-    p6.sessionBtn:SetText("1x/Session: " .. (g.oncePerSession and "|cff81c995ON|r" or "|cff9aa0a6OFF|r"))
+    p6.specialBtn:SetText("Portals: " .. (g.thankSpecial and "|cff81c995ON|r" or "|cfff28b82OFF|r"))
+    p6.sessionBtn:SetText("1x/Sess: " .. (g.oncePerSession and "|cff81c995ON|r" or "|cff9aa0a6OFF|r"))
+    if p6.partyBtn then
+        p6.partyBtn:SetText("No Party: " .. (g.ignoreParty and "|cff81c995ON|r" or "|cff9aa0a6OFF|r"))
+    end
     p6.cdLabel:SetText(string.format("Cooldown: |cfffdd663%ds|r", g.cooldown or 60))
     p6.healPctLabel:SetText(string.format("Min Heal: |cfffdd663%d%% HP|r", g.minHealPercent or 15))
 
@@ -109,8 +118,9 @@ function mod.Build(p6)
     end)
     p6.modeBtn.label:SetJustifyH("LEFT")
 
+    local modeDropdownHeight = math.max(44, 14 + (#modes * 27))
     local modeDropdown = CreateFrame("Frame", nil, p6, "BackdropTemplate")
-    modeDropdown:SetSize(572, 196)
+    modeDropdown:SetSize(572, modeDropdownHeight)
     modeDropdown:SetPoint("TOPLEFT", p6.modeBtn, "BOTTOMLEFT", 0, -2)
     modeDropdown:SetFrameLevel(p6:GetFrameLevel() + 30)
     ns:ApplySurface(modeDropdown, M3.surfaceDim, M3.primary)
@@ -119,8 +129,9 @@ function mod.Build(p6)
     modeDropdown:Hide()
     modeDropdown.rows = {}
     for i, mKey in ipairs(modes) do
-        local rowBtn = ns:CreateMaterialButton(modeDropdown, "", 556, 25, 8, -28 - (i - 1) * 27, nil, function()
+        local rowBtn = ns:CreateMaterialButton(modeDropdown, "", 556, 25, 8, -8 - (i - 1) * 27, nil, function()
             ns.db.gratitude.mode = mKey
+            SaveGratitudeSnapshot()
             modeDropdown:Hide()
             RefreshGratitudeStudio(p6)
             ns:SetControllerFocus(p6.modeBtn)
@@ -140,21 +151,62 @@ function mod.Build(p6)
     end
     if mf then mf.modeDropdown = modeDropdown end
 
-    p6.buffBtn = ns:CreateMaterialButton(p6, "Buffs", 108, 26, 16, -48, nil, function() ns.db.gratitude.thankBuffs = not ns.db.gratitude.thankBuffs; RefreshGratitudeStudio(p6) end)
-    p6.healBtn = ns:CreateMaterialButton(p6, "Heals", 108, 26, 130, -48, nil, function() ns.db.gratitude.thankHeals = not ns.db.gratitude.thankHeals; RefreshGratitudeStudio(p6) end)
-    p6.resBtn = ns:CreateMaterialButton(p6, "Res", 108, 26, 244, -48, nil, function() ns.db.gratitude.thankRes = not ns.db.gratitude.thankRes; RefreshGratitudeStudio(p6) end)
-    p6.specialBtn = ns:CreateMaterialButton(p6, "Portals/CDs", 116, 26, 358, -48, nil, function() ns.db.gratitude.thankSpecial = not ns.db.gratitude.thankSpecial; RefreshGratitudeStudio(p6) end)
-    p6.sessionBtn = ns:CreateMaterialButton(p6, "1x/Session", 108, 26, 480, -48, nil, function() ns.db.gratitude.oncePerSession = not ns.db.gratitude.oncePerSession; RefreshGratitudeStudio(p6) end)
+    p6.buffBtn = ns:CreateMaterialButton(p6, "Buffs", 90, 26, 16, -48, nil, function()
+        ns.db.gratitude.thankBuffs = not ns.db.gratitude.thankBuffs
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
+    p6.healBtn = ns:CreateMaterialButton(p6, "Heals", 90, 26, 111, -48, nil, function()
+        ns.db.gratitude.thankHeals = not ns.db.gratitude.thankHeals
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
+    p6.resBtn = ns:CreateMaterialButton(p6, "Res", 84, 26, 206, -48, nil, function()
+        ns.db.gratitude.thankRes = not ns.db.gratitude.thankRes
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
+    p6.specialBtn = ns:CreateMaterialButton(p6, "Portals", 98, 26, 295, -48, nil, function()
+        ns.db.gratitude.thankSpecial = not ns.db.gratitude.thankSpecial
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
+    p6.sessionBtn = ns:CreateMaterialButton(p6, "1x/Sess", 98, 26, 398, -48, nil, function()
+        ns.db.gratitude.oncePerSession = not ns.db.gratitude.oncePerSession
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
+    p6.partyBtn = ns:CreateMaterialButton(p6, "No Party", 104, 26, 501, -48, nil, function()
+        ns.db.gratitude.ignoreParty = not ns.db.gratitude.ignoreParty
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
 
-    p6.cdMinusBtn = ns:CreateMaterialButton(p6, "-15s", 50, 24, 16, -80, nil, function() ns.db.gratitude.cooldown = math.max(15, (ns.db.gratitude.cooldown or 60) - 15); RefreshGratitudeStudio(p6) end)
+    p6.cdMinusBtn = ns:CreateMaterialButton(p6, "-15s", 50, 24, 16, -80, nil, function()
+        ns.db.gratitude.cooldown = math.max(15, (ns.db.gratitude.cooldown or 60) - 15)
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
     p6.cdLabel = p6:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     p6.cdLabel:SetJustifyH("CENTER")
-    p6.cdPlusBtn = ns:CreateMaterialButton(p6, "+15s", 50, 24, 175, -80, nil, function() ns.db.gratitude.cooldown = math.min(600, (ns.db.gratitude.cooldown or 60) + 15); RefreshGratitudeStudio(p6) end)
+    p6.cdPlusBtn = ns:CreateMaterialButton(p6, "+15s", 50, 24, 175, -80, nil, function()
+        ns.db.gratitude.cooldown = math.min(600, (ns.db.gratitude.cooldown or 60) + 15)
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
 
-    p6.healMinusBtn = ns:CreateMaterialButton(p6, "-5%", 50, 24, 312, -80, nil, function() ns.db.gratitude.minHealPercent = math.max(1, (ns.db.gratitude.minHealPercent or 15) - 5); RefreshGratitudeStudio(p6) end)
+    p6.healMinusBtn = ns:CreateMaterialButton(p6, "-5%", 50, 24, 312, -80, nil, function()
+        ns.db.gratitude.minHealPercent = math.max(1, (ns.db.gratitude.minHealPercent or 15) - 5)
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
     p6.healPctLabel = p6:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     p6.healPctLabel:SetJustifyH("CENTER")
-    p6.healPlusBtn = ns:CreateMaterialButton(p6, "+5%", 50, 24, 480, -80, nil, function() ns.db.gratitude.minHealPercent = math.min(80, (ns.db.gratitude.minHealPercent or 15) + 5); RefreshGratitudeStudio(p6) end)
+    p6.healPlusBtn = ns:CreateMaterialButton(p6, "+5%", 50, 24, 480, -80, nil, function()
+        ns.db.gratitude.minHealPercent = math.min(80, (ns.db.gratitude.minHealPercent or 15) + 5)
+        SaveGratitudeSnapshot()
+        RefreshGratitudeStudio(p6)
+    end)
 
     p6.poolToggleBtn = ns:CreateMaterialButton(p6, "Phrase Pool [v]", 310, 26, 16, -112, "AMBER", function()
         if mf and mf.expDropdown then mf.expDropdown:Hide() end
@@ -170,8 +222,9 @@ function mod.Build(p6)
     end)
     p6.poolToggleBtn.label:SetJustifyH("LEFT")
 
+    local poolDropdownHeight = math.max(44, 14 + (#pools * 27))
     local poolDropdown = CreateFrame("Frame", nil, p6, "BackdropTemplate")
-    poolDropdown:SetSize(440, 170)
+    poolDropdown:SetSize(440, poolDropdownHeight)
     poolDropdown:SetPoint("TOPLEFT", p6.poolToggleBtn, "BOTTOMLEFT", 0, -2)
     poolDropdown:SetFrameLevel(p6:GetFrameLevel() + 30)
     ns:ApplySurface(poolDropdown, M3.surfaceDim, M3.amber)
@@ -180,7 +233,7 @@ function mod.Build(p6)
     poolDropdown:Hide()
     poolDropdown.rows = {}
     for i, item in ipairs(pools) do
-        local rowBtn = ns:CreateMaterialButton(poolDropdown, "", 424, 25, 8, -28 - (i - 1) * 27, nil, function()
+        local rowBtn = ns:CreateMaterialButton(poolDropdown, "", 424, 25, 8, -8 - (i - 1) * 27, nil, function()
             UI.editPoolIdx, UI.editPhraseIdx = i, 1
             poolDropdown:Hide()
             RefreshGratitudeStudio(p6)
@@ -203,6 +256,7 @@ function mod.Build(p6)
         local pool = GetActiveGratitudePool()
         table.insert(pool, "nods warmly to %name in thanks for the %spell.")
         UI.editPhraseIdx = #pool
+        SaveGratitudeSnapshot()
         RefreshGratitudeStudio(p6)
     end)
     p6.prevPhraseBtn = ns:CreateMaterialButton(p6, "<", 28, 26, 434, -112, nil, function()
@@ -233,6 +287,7 @@ function mod.Build(p6)
             if #pool > 1 and r.phraseIndex and pool[r.phraseIndex] then
                 table.remove(pool, r.phraseIndex)
                 UI.editPhraseIdx = math.min(#pool, math.max(1, UI.editPhraseIdx or 1))
+                SaveGratitudeSnapshot()
                 RefreshGratitudeStudio(p6)
             end
         end)
@@ -258,6 +313,7 @@ function mod.Build(p6)
         local trimmed = strtrim(txt or "")
         if trimmed ~= "" and pool then
             pool[UI.editPhraseIdx or 1] = trimmed
+            SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
         end
     end)
@@ -276,7 +332,10 @@ function mod.Build(p6)
             local sep = (cur ~= "" and string.sub(cur, -1) ~= " ") and " " or ""
             p6.phraseBox:SetCleanText(cur .. sep .. tk.token)
             local pool = GetActiveGratitudePool()
-            if pool then pool[UI.editPhraseIdx or 1] = p6.phraseBox:GetText() end
+            if pool then
+                pool[UI.editPhraseIdx or 1] = p6.phraseBox:GetText()
+                SaveGratitudeSnapshot()
+            end
             RefreshGratitudeStudio(p6)
         end)
     end
@@ -286,7 +345,12 @@ function mod.Build(p6)
         local pool = GetActiveGratitudePool()
         if txt ~= "" and pool then
             pool[UI.editPhraseIdx or 1] = txt
+            if p6.phraseBox.HasFocus and p6.phraseBox:HasFocus() then
+                p6.phraseBox:ClearFocus()
+            end
+            SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
+            ns:ShowStatusToast("Saved Gratitude phrase.")
         end
     end)
 
@@ -321,12 +385,13 @@ function mod.Layout(p6)
     end
 
     UI:LayoutRow(p6, -48, {
-        { w = p6.buffBtn,    weight = 1 },
-        { w = p6.healBtn,    weight = 1 },
-        { w = p6.resBtn,     weight = 1 },
-        { w = p6.specialBtn, weight = 1.1 },
-        { w = p6.sessionBtn, weight = 1 },
-    }, 16, 16, 6)
+        { w = p6.buffBtn,    weight = 0.95 },
+        { w = p6.healBtn,    weight = 0.95 },
+        { w = p6.resBtn,     weight = 0.85 },
+        { w = p6.specialBtn, weight = 1.05 },
+        { w = p6.sessionBtn, weight = 1.05 },
+        { w = p6.partyBtn,   weight = 1.15 },
+    }, 16, 16, 5)
 
     UI:LayoutRow(p6, -80, {
         { w = p6.cdMinusBtn,   fixed = 50 },

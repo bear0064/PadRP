@@ -589,7 +589,9 @@ local function ReanchorDossierHeader(hasIcon)
 
     dossierFrame.headerName:ClearAllPoints()
     dossierFrame.headerName:SetPoint("TOPLEFT", card, "TOPLEFT", leftX, -25)
-    if dossierFrame.closeBtn then
+    if dossierFrame.refreshBtn and dossierFrame.refreshBtn:IsShown() then
+        dossierFrame.headerName:SetPoint("RIGHT", dossierFrame.refreshBtn, "LEFT", -10, 0)
+    elseif dossierFrame.closeBtn then
         dossierFrame.headerName:SetPoint("RIGHT", dossierFrame.closeBtn, "LEFT", -10, 0)
     else
         dossierFrame.headerName:SetPoint("TOPRIGHT", card, "TOPRIGHT", -44, -25)
@@ -939,6 +941,9 @@ function ns:RefreshDossierWindow()
         if dossierFrame.topAccent then
             dossierFrame.topAccent:SetColorTexture(ns.M3.primary[1], ns.M3.primary[2], ns.M3.primary[3], 0.92)
         end
+        if dossierFrame.refreshBtn then
+            dossierFrame.refreshBtn:Hide()
+        end
         SetDossierPortraitIcon(nil, nil, false)
         dossierFrame.modeBadge:SetText("|cff9aa0a6[NO PROFILE SELECTED]|r")
         dossierFrame.headerName:SetText("|cff9aa0a6Select a Player from Known RP or Target Someone|r")
@@ -976,6 +981,11 @@ function ns:RefreshDossierWindow()
     local standing, charNote, acctNote, hasNote = ns:GetNoteInfo(key)
     local assignedRel = ns:GetAssignedRelationship(key)
     local hasRPProfile = (data and data.NA and data.NA ~= "") and true or false
+
+    if dossierFrame.refreshBtn then
+        dossierFrame.refreshBtn:SetText(isSelf and "Sync" or "Refresh")
+        dossierFrame.refreshBtn:Show()
+    end
 
     if dossierFrame.topAccent then
         local ar, ag, ab = GetStandingAccentRGB(standing)
@@ -1134,7 +1144,14 @@ function ns:OpenTargetDossier(specificKey, initialSubView)
     end
 
     if shouldScan and selectedDossierKey and ns.RequestUnitMSP then
-        ns:RequestUnitMSP(selectedDossierKey, true, true)
+        local requestTarget = selectedDossierKey
+        if ns.ResolveRemotePlayerTarget then
+            local resolvedID = ns:ResolveRemotePlayerTarget(selectedDossierKey)
+            if resolvedID and resolvedID ~= "" then
+                requestTarget = resolvedID
+            end
+        end
+        ns:RequestUnitMSP(requestTarget, true, true)
     end
 
     local isValid, normalizedView = IsValidSubView(initialSubView)
@@ -1227,26 +1244,6 @@ function ns:InitDossierWindow()
     dossierFrame.portraitTex:SetPoint("CENTER")
     dossierFrame.portraitTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 
-    local closeBtn = ns:CreateMaterialButton(headerCard, "X", 28, 28, 0, -8, "CORAL", function()
-        dossierFrame:Hide()
-    end)
-    closeBtn:ClearAllPoints()
-    closeBtn:SetPoint("TOPRIGHT", headerCard, "TOPRIGHT", -8, -8)
-    closeBtn.label:ClearAllPoints()
-    closeBtn.label:SetPoint("CENTER", 0, 0)
-    dossierFrame.closeBtn = closeBtn
-
-    dossierFrame.modeBadge = headerCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    dossierFrame.headerName = headerCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    dossierFrame.headerName:SetJustifyH("LEFT")
-    dossierFrame.headerName:SetWordWrap(false)
-
-    dossierFrame.vitalsText = headerCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    dossierFrame.vitalsText:SetJustifyH("LEFT")
-    dossierFrame.vitalsText:SetWordWrap(false)
-
-    SetDossierPortraitIcon(nil, nil, false)
-
     local function SwitchSubView(viewName)
         if activeSubView == "NOTES" then SaveCurrentNotes() end
         if dossierFrame.standingDropdown then dossierFrame.standingDropdown:Hide() end
@@ -1255,6 +1252,7 @@ function ns:InitDossierWindow()
         FocusActiveDossierTab()
     end
 
+    -- Register sub-view tabs before header buttons so FocusFirstInScope defaults to Characteristics
     dossierFrame.tabChar = ns:CreateMaterialButton(dossierFrame, "Characteristics", 154, 28, 14, -90, "PRIMARY", function()
         SwitchSubView("CHAR")
     end)
@@ -1267,6 +1265,73 @@ function ns:InitDossierWindow()
     dossierFrame.tabNotes = ns:CreateMaterialButton(dossierFrame, "Notes", 155, 28, 495, -90, nil, function()
         SwitchSubView("NOTES")
     end)
+
+    local closeBtn = ns:CreateMaterialButton(headerCard, "X", 28, 28, 0, -8, "CORAL", function()
+        dossierFrame:Hide()
+    end)
+    closeBtn:ClearAllPoints()
+    closeBtn:SetPoint("TOPRIGHT", headerCard, "TOPRIGHT", -8, -8)
+    closeBtn.label:ClearAllPoints()
+    closeBtn.label:SetPoint("CENTER", 0, 0)
+    dossierFrame.closeBtn = closeBtn
+
+    local refreshBtn = ns:CreateMaterialButton(headerCard, "Refresh", 76, 28, 0, -8, "PRIMARY", function()
+        if not selectedDossierKey or selectedDossierKey == "" then return end
+        if ns.PlayUISound then ns:PlayUISound() end
+
+        if IsPlayerSelfKey(selectedDossierKey) then
+            if ns.SyncMSP then ns:SyncMSP() end
+            if ns.ShowStatusToast then ns:ShowStatusToast("Synced active RP profile to MSP.") end
+            ns:RefreshDossierWindow()
+            return
+        end
+
+        local targetID = selectedDossierKey
+        if UnitExists("target") and UnitIsPlayer("target") and ns.GetUnitKey and (ns:GetUnitKey("target") == selectedDossierKey) then
+            targetID = "target"
+        elseif ns.ResolveRemotePlayerTarget then
+            local resolvedID = ns:ResolveRemotePlayerTarget(selectedDossierKey)
+            if resolvedID and resolvedID ~= "" then
+                targetID = resolvedID
+            end
+        end
+
+        if ns.RequestUnitMSP then
+            ns:RequestUnitMSP(targetID, true, true, false)
+        end
+
+        local label = GetRealCharacterName(selectedDossierKey, false)
+        if label == "" then label = tostring(selectedDossierKey) end
+        if dossierFrame.vitalsText then
+            dossierFrame.vitalsText:SetText("|cff8ab4f8Requesting live RP profile from " .. label .. "...|r")
+        end
+        if ns.ShowStatusToast then
+            ns:ShowStatusToast("Requested live RP profile from " .. label .. "...")
+        end
+
+        if C_Timer and C_Timer.After then
+            local requestedKey = selectedDossierKey
+            C_Timer.After(4.0, function()
+                if dossierFrame and dossierFrame:IsShown() and selectedDossierKey == requestedKey then
+                    ns:RefreshDossierWindow()
+                end
+            end)
+        end
+    end)
+    refreshBtn:ClearAllPoints()
+    refreshBtn:SetPoint("TOPRIGHT", closeBtn, "TOPLEFT", -6, 0)
+    dossierFrame.refreshBtn = refreshBtn
+
+    dossierFrame.modeBadge = headerCard:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    dossierFrame.headerName = headerCard:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    dossierFrame.headerName:SetJustifyH("LEFT")
+    dossierFrame.headerName:SetWordWrap(false)
+
+    dossierFrame.vitalsText = headerCard:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    dossierFrame.vitalsText:SetJustifyH("LEFT")
+    dossierFrame.vitalsText:SetWordWrap(false)
+
+    SetDossierPortraitIcon(nil, nil, false)
 
     local readerBox = CreateFrame("Frame", nil, dossierFrame, "BackdropTemplate")
     readerBox:SetPoint("TOPLEFT", 14, -124)

@@ -26,23 +26,24 @@ end
 local function EnsureChatDefaults()
     if not ns.db then return end
     ns.db.ui = ns.db.ui or {}
+    if ns.db.ui.chatRPNames == nil then ns.db.ui.chatRPNames = true end
     if ns.db.ui.emoteSplitter == nil then ns.db.ui.emoteSplitter = true end
     if ns.db.ui.mentionPing == nil then ns.db.ui.mentionPing = true end
     if ns.db.ui.targetChatHighlight == nil then ns.db.ui.targetChatHighlight = true end
 end
 
 -- =========================================================
--- 1. AUTOMATIC EMOTE / SAY / YELL / PARTY SPLITTER
+-- 1. AUTOMATIC LONG-MESSAGE SPLITTER (UTF-8 BOUNDARY SAFE)
 -- =========================================================
 local function UnlockChatEditBox(editBox)
     if not editBox then return end
     local enabled = ns.db and ns.db.ui and ns.db.ui.emoteSplitter
     if enabled then
-        if editBox.SetMaxBytes then editBox:SetMaxBytes(0) end
-        if editBox.SetMaxLetters then editBox:SetMaxLetters(1500) end
+        if editBox.SetMaxBytes then pcall(editBox.SetMaxBytes, editBox, 0) end
+        if editBox.SetMaxLetters then pcall(editBox.SetMaxLetters, editBox, 1500) end
     else
-        if editBox.SetMaxBytes then editBox:SetMaxBytes(255) end
-        if editBox.SetMaxLetters then editBox:SetMaxLetters(255) end
+        if editBox.SetMaxBytes then pcall(editBox.SetMaxBytes, editBox, 255) end
+        if editBox.SetMaxLetters then pcall(editBox.SetMaxLetters, editBox, 255) end
     end
 end
 
@@ -51,6 +52,10 @@ function ns:RefreshChatEditBoxLimits()
     for i = 1, count do
         local eb = _G["ChatFrame" .. i .. "EditBox"]
         if eb then UnlockChatEditBox(eb) end
+    end
+    if type(ChatEdit_GetActiveWindow) == "function" then
+        local activeEB = ChatEdit_GetActiveWindow()
+        if activeEB then UnlockChatEditBox(activeEB) end
     end
 end
 
@@ -79,8 +84,7 @@ local function SplitChatText(msg, maxChunkBytes)
         local cutPos = nil
         local searchSlice = string.sub(remaining, 1, safeLimit)
         for idx = #searchSlice, math.max(1, math.floor(safeLimit * 0.5)), -1 do
-            local byte = string.byte(searchSlice, idx)
-            if byte == 32 then
+            if string.byte(searchSlice, idx) == 32 then
                 cutPos = idx
                 break
             end
@@ -117,7 +121,6 @@ local function SplitChatText(msg, maxChunkBytes)
     return chunks
 end
 
--- Safe helper for PadRP's own long RP messages without tainting Blizzard's global SendChatMessage
 function ns:SendSplitChatMessage(msg, chatType, language, channel)
     local cType = string.upper(tostring(chatType or "SAY"))
     local enabled = ns.db and ns.db.ui and ns.db.ui.emoteSplitter
@@ -136,7 +139,8 @@ function ns:SendSplitChatMessage(msg, chatType, language, channel)
 end
 
 -- =========================================================
--- 2. RP NAME MENTION HIGHLIGHTER / PING & TARGET FILTER
+-- 2. UNIFIED INCOMING RP CHAT FILTER
+--    (RP Name Prefix + Mention Ping + [Target] Highlight)
 -- =========================================================
 local function EscapePattern(str)
     return string.gsub(str, "([%(%)%.%%%+%-%*%?%[%]%^%\$])", "%%%1")
@@ -176,7 +180,26 @@ local function HighlightMatchedTerm(msg, termLow)
     return updated, true
 end
 
-local function RPChatMessageFilter(_, _, msg, author, ...)
+local function ResolveRPNamePrefix(author)
+    if not ns.db or not ns.db.ui or not ns.db.ui.chatRPNames then
+        return nil
+    end
+    if not IsSafeString(author) or author == "" or not ns.GetCachedMSP then
+        return nil
+    end
+    local ok, data = pcall(ns.GetCachedMSP, ns, author)
+    if not ok or type(data) ~= "table" or not IsSafeString(data.NA) or data.NA == "" then
+        return nil
+    end
+    local cleanRP = strtrim(string.gsub(data.NA, "|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+    local shortAuthor = strsplit("-", author)
+    if cleanRP ~= "" and cleanRP ~= shortAuthor then
+        return cleanRP
+    end
+    return nil
+end
+
+local function UnifiedRPChatFilter(_, event, msg, author, ...)
     if not ns.db or not ns.db.ui or not IsSafeString(msg) or msg == "" then
         return false
     end
@@ -191,16 +214,18 @@ local function RPChatMessageFilter(_, _, msg, author, ...)
             return nil
         end
 
-        local out = msg
+        local body = msg
         local mentioned = false
+        local isWhisper = (event == "CHAT_MSG_WHISPER")
 
-        if ns.db.ui.mentionPing then
+        -- 1. Check mentions against the raw message BEFORE adding [RPName] prefixes
+        if not isWhisper and ns.db.ui.mentionPing then
             local terms = CollectMyMentionTerms()
             for _, t in ipairs(terms) do
-                if string.find(string.lower(out), t.pat) then
-                    local newMsg, didHit = HighlightMatchedTerm(out, t.low)
+                if string.find(string.lower(body), t.pat) then
+                    local newMsg, didHit = HighlightMatchedTerm(body, t.low)
                     if didHit then
-                        out = newMsg
+                        body = newMsg
                         mentioned = true
                         break
                     end
@@ -208,16 +233,25 @@ local function RPChatMessageFilter(_, _, msg, author, ...)
             end
         end
 
+        -- 2. Check if speaker is the player's active target
         local isTargetSpeaker = false
-        if ns.db.ui.targetChatHighlight and authorKey and UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
+        if not isWhisper and ns.db.ui.targetChatHighlight and authorKey
+            and UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
             local targetKey = ns.GetUnitKey and ns:GetUnitKey("target") or UnitName("target")
             if targetKey and targetKey == authorKey then
                 isTargetSpeaker = true
             end
         end
 
+        -- 3. Resolve cached RP name prefix
+        local rpName = ResolveRPNamePrefix(author)
+        if rpName and string.find(body, rpName, 1, true) then
+            rpName = nil
+        end
+
+        local prefixes = {}
         if mentioned then
-            out = "|cff81c995>>|r " .. out
+            table.insert(prefixes, "|cff81c995>>|r")
             local now = GetTime()
             if (now - lastMentionPingTime) > 3.0 then
                 lastMentionPingTime = now
@@ -226,10 +260,17 @@ local function RPChatMessageFilter(_, _, msg, author, ...)
                 end
             end
         elseif isTargetSpeaker then
-            out = "|cff8ab4f8[Target]|r " .. out
+            table.insert(prefixes, "|cff8ab4f8[Target]|r")
         end
 
-        return out
+        if rpName then
+            table.insert(prefixes, "|cff8ab4f8[" .. rpName .. "]|r")
+        end
+
+        if #prefixes == 0 then
+            return nil
+        end
+        return table.concat(prefixes, " ") .. " " .. body
     end)
 
     if ok and modified and modified ~= msg then
@@ -239,7 +280,7 @@ local function RPChatMessageFilter(_, _, msg, author, ...)
 end
 
 -- =========================================================
--- 3. CONTROLLER LANGUAGE QUICK-TOGGLE
+-- 3. CONTROLLER SPOKEN-LANGUAGE CYCLING
 -- =========================================================
 function ns:GetAvailableLanguages()
     local langs = {}
@@ -257,6 +298,12 @@ function ns:GetAvailableLanguages()
 end
 
 function ns:GetSpokenLanguage()
+    if type(ChatEdit_GetActiveWindow) == "function" then
+        local activeEB = ChatEdit_GetActiveWindow()
+        if activeEB and activeEB.language and activeEB.language ~= "" then
+            return activeEB.language, activeEB.languageID
+        end
+    end
     local eb = DEFAULT_CHAT_FRAME and DEFAULT_CHAT_FRAME.editBox
     if eb and eb.language and eb.language ~= "" then
         return eb.language, eb.languageID
@@ -268,11 +315,21 @@ function ns:GetSpokenLanguage()
     return "Common", nil
 end
 
+local function ApplyLanguageToEditBox(eb, langName, langID)
+    if not eb then return end
+    eb.language = langName
+    eb.languageID = langID
+    if eb:IsShown() and type(ChatEdit_UpdateHeader) == "function" then
+        pcall(ChatEdit_UpdateHeader, eb)
+    end
+end
+
 function ns:CycleSpokenLanguage()
     local langs = ns:GetAvailableLanguages()
     if #langs <= 1 then
         local curName = ns:GetSpokenLanguage()
         if ns.ShowStatusToast then ns:ShowStatusToast("Only one language known: " .. curName) end
+        print("|cff8ab4f8[PadRP]|r Only one spoken language known: |cfffdd663" .. curName .. "|r.")
         return curName
     end
 
@@ -288,14 +345,10 @@ function ns:CycleSpokenLanguage()
     local chosen = langs[nextIdx]
     local count = NUM_CHAT_WINDOWS or 10
     for i = 1, count do
-        local eb = _G["ChatFrame" .. i .. "EditBox"]
-        if eb then
-            eb.language = chosen.name
-            eb.languageID = chosen.id
-            if eb:IsShown() and ChatEdit_UpdateHeader then
-                pcall(ChatEdit_UpdateHeader, eb)
-            end
-        end
+        ApplyLanguageToEditBox(_G["ChatFrame" .. i .. "EditBox"], chosen.name, chosen.id)
+    end
+    if type(ChatEdit_GetActiveWindow) == "function" then
+        ApplyLanguageToEditBox(ChatEdit_GetActiveWindow(), chosen.name, chosen.id)
     end
 
     if ns.ShowStatusToast then
@@ -304,6 +357,22 @@ function ns:CycleSpokenLanguage()
     print("|cff8ab4f8[PadRP]|r Spoken language set to |cfffdd663" .. chosen.name .. "|r.")
     if ns.RefreshDossierWindow then ns:RefreshDossierWindow() end
     return chosen.name
+end
+
+-- =========================================================
+-- 4. LOCAL SELF-TEST HELPER (NO SECOND PLAYER NEEDED)
+-- =========================================================
+function ns:TestRPChatTools()
+    EnsureChatDefaults()
+    local sampleLong = "Adjusting the heavy cloak against the coastal wind, the traveler pauses by the lantern post—checking the sealed dispatch with accented notes (à la belle étoile) before stepping across the cobblestones toward the harbor gate where the watchmen are changing shifts."
+    local chunks = SplitChatText(sampleLong, 240)
+    local myTerm = (ns.profile and ns.profile.firstName and ns.profile.firstName ~= "" and ns.profile.firstName) or UnitName("player") or "Traveler"
+    local highlighted = HighlightMatchedTerm("Hey " .. myTerm .. ", over here!", string.lower(myTerm))
+    local langs = ns:GetAvailableLanguages()
+
+    print(string.format("|cff8ab4f8[PadRP Chat Test]|r Splitter: |cfffdd663%d chunks|r (chunk 1 = %d bytes)", #chunks, #(chunks[1] or "")))
+    print("|cff8ab4f8[PadRP Chat Test]|r Mention Highlight: " .. highlighted)
+    print(string.format("|cff8ab4f8[PadRP Chat Test]|r Known Languages: |cfffdd663%d|r (Active: %s)", #langs, tostring(ns:GetSpokenLanguage())))
 end
 
 -- =========================================================
@@ -322,18 +391,20 @@ chatToolsInit:SetScript("OnEvent", function(self)
         end)
     end
 
-    if type(ChatFrame_AddMessageEventFilter) == "function" and not ns._rpChatToolsFilterInstalled then
+    if type(ChatFrame_AddMessageEventFilter) == "function" and not ns._unifiedRPChatFilterInstalled then
+        ns._unifiedRPChatFilterInstalled = true
         ns._rpChatToolsFilterInstalled = true
         local events = {
             "CHAT_MSG_SAY",
+            "CHAT_MSG_YELL",
             "CHAT_MSG_EMOTE",
             "CHAT_MSG_TEXT_EMOTE",
-            "CHAT_MSG_YELL",
+            "CHAT_MSG_WHISPER",
             "CHAT_MSG_PARTY",
             "CHAT_MSG_PARTY_LEADER",
         }
         for _, ev in ipairs(events) do
-            ChatFrame_AddMessageEventFilter(ev, RPChatMessageFilter)
+            ChatFrame_AddMessageEventFilter(ev, UnifiedRPChatFilter)
         end
     end
 

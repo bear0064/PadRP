@@ -528,7 +528,13 @@ local function PopulateMinimapTooltip(tooltip)
     local status = (ns.profile and ns.profile.isIC) and "|cff81c995In Character (IC)|r" or "|cfff28b82Out of Character (OOC)|r"
     tooltip:AddLine("Status: " .. status, 1, 1, 1)
     tooltip:AddLine("Walk-Ups: |cfffdd663" .. ns:GetWalkUpLabel() .. "|r", 1, 1, 1)
-    tooltip:AddLine("Currently: |cffe8eaed" .. ((ns.profile and ns.profile.currently) or "None") .. "|r", 0.8, 0.8, 0.8)
+
+    local curText = strtrim(StripColorCodes((ns.profile and ns.profile.currently) or ""))
+    if curText == "" then
+        curText = "None"
+    end
+    tooltip:AddLine("Currently: |cffe8eaed" .. curText .. "|r", 0.8, 0.8, 0.8, true)
+
     tooltip:AddLine(" ")
     tooltip:AddLine("|c" .. accentHex .. "Left-Click:|r Open PadRP Menu", 0.75, 0.8, 0.88)
     tooltip:AddLine("|c" .. accentHex .. "Right-Click:|r Toggle IC / OOC", 0.75, 0.8, 0.88)

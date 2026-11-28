@@ -681,6 +681,12 @@ function ns:CreateBindButton(name, onClick)
     return btn
 end
 
+local function IsSafeNonEmptyString(val)
+    if type(val) ~= "string" then return false end
+    if type(issecretvalue) == "function" and issecretvalue(val) then return false end
+    return val ~= ""
+end
+
 local function InitRPChatFilter()
     if ns._rpNameChatFilterInstalled then return end
     ns._rpNameChatFilterInstalled = true
@@ -689,7 +695,9 @@ local function InitRPChatFilter()
         if not ns.db or not ns.db.ui or not ns.db.ui.chatRPNames then
             return false
         end
-        if not author or author == "" then return false end
+        if not IsSafeNonEmptyString(author) or not IsSafeNonEmptyString(msg) then
+            return false
+        end
         local data = ns:GetCachedMSP(author)
         if data and data.NA and data.NA ~= "" then
             local cleanRP = string.gsub(data.NA, "|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -713,90 +721,6 @@ local function InitRPChatFilter()
     }
     for _, ev in ipairs(chatEvents) do
         ChatFrame_AddMessageEventFilter(ev, RPChatFilter)
-    end
-end
-
-local function IsSafeNonEmptyString(val)
-    if type(val) ~= "string" then return false end
-    if type(issecretvalue) == "function" and issecretvalue(val) then return false end
-    return val ~= ""
-end
-
-local function ResolveContextMenuTargetKey(contextData)
-    if type(contextData) ~= "table" then return nil end
-
-    local unit = contextData.unit
-    if IsSafeNonEmptyString(unit) and UnitExists(unit) then
-        if not UnitIsPlayer(unit) then
-            return nil
-        end
-        if ns.GetUnitKey then
-            local ok, k = pcall(ns.GetUnitKey, ns, unit)
-            if ok and IsSafeNonEmptyString(k) then
-                return k
-            end
-        end
-        local uName, uRealm = UnitName(unit)
-        if IsSafeNonEmptyString(uName) then
-            if IsSafeNonEmptyString(uRealm) then
-                return uName .. "-" .. uRealm
-            end
-            return uName
-        end
-    end
-
-    local rawName = contextData.name
-    if IsSafeNonEmptyString(rawName) then
-        if string.find(rawName, "-", 1, true) then
-            return rawName
-        end
-        local server = contextData.server
-        if IsSafeNonEmptyString(server) then
-            return rawName .. "-" .. server
-        end
-        return rawName
-    end
-
-    return nil
-end
-
-local function InitRPContextMenu()
-    if ns._rpContextMenuInstalled then return end
-    if not Menu or type(Menu.ModifyMenu) ~= "function" then return end
-    ns._rpContextMenuInstalled = true
-
-    local menuTags = {
-        "MENU_UNIT_PLAYER",
-        "MENU_UNIT_SELF",
-        "MENU_UNIT_PARTY",
-        "MENU_UNIT_RAID_PLAYER",
-        "MENU_UNIT_FRIEND",
-        "MENU_UNIT_TARGET",
-        "MENU_UNIT_FOCUS",
-        "MENU_UNIT_GUILD",
-        "MENU_UNIT_COMMUNITIES_GUILD_MEMBER",
-        "MENU_UNIT_COMMUNITIES_MEMBER",
-    }
-
-    for _, tag in ipairs(menuTags) do
-        pcall(Menu.ModifyMenu, tag, function(_, rootDescription, contextData)
-            if not rootDescription or type(rootDescription.CreateButton) ~= "function" then
-                return
-            end
-
-            local targetKey = ResolveContextMenuTargetKey(contextData)
-            if not targetKey then return end
-
-            rootDescription:CreateDivider()
-            rootDescription:CreateButton("|cff8ab4f8View RP Profile|r", function()
-                if ns.RequestUnitMSP then
-                    pcall(ns.RequestUnitMSP, ns, targetKey, true, true)
-                end
-                if ns.OpenTargetDossier then
-                    ns:OpenTargetDossier(targetKey)
-                end
-            end)
-        end)
     end
 end
 
@@ -891,7 +815,6 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         if ns.InitFlyoutWheel then ns:InitFlyoutWheel() end
         if ns.ApplyTheme then ns:ApplyTheme() end
         InitRPChatFilter()
-        pcall(InitRPContextMenu)
 
         ns:CreateBindButton("PadRP_ToggleICButton", function()
             local isIC = ns:ToggleICOOC()
@@ -914,10 +837,10 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         end)
 
         ns:CreateBindButton("PadRP_ToggleWalkButton", function()
-            if ToggleSheath or MoveForwardStart then
-                RunBinding("TOGGLERUN")
-            end
             ns:PlayUISound()
+            if ns.ShowStatusToast then
+                ns:ShowStatusToast("Bind Walk/Run directly in WoW Movement Keys.")
+            end
         end)
 
         local loadedLabel = (ns.profile.firstName and ns.profile.firstName ~= "") and ns.profile.firstName or (ns.profile.profileName or UnitName("player"))
@@ -947,9 +870,52 @@ end)
 
 -- Unified /padrp and /padtoggle slash command router across all PadRP modules
 function ns:HandleSlashCommand(msg)
-    local cmd = strtrim(string.lower(msg or ""))
+    local raw = strtrim(tostring(msg or ""))
+    local cmd, rest = raw:match("^(%S+)%s*(.-)$")
+    cmd = string.lower(cmd or "")
+    rest = strtrim(rest or "")
 
-    if cmd == "minimap" then
+    if cmd == "fetch" or cmd == "pull" then
+        if rest == "" then
+            print("|cff8ab4f8[PadRP]|r Usage: /padrp fetch <CharacterName or RP Name>")
+            return
+        end
+        local targetID, shortKey
+        if ns.ResolveRemotePlayerTarget then
+            targetID, shortKey = ns:ResolveRemotePlayerTarget(rest)
+        else
+            targetID = ns.GetMSPUnitID and ns:GetMSPUnitID(rest) or rest
+            shortKey = ns.GetUnitKey and ns:GetUnitKey(rest) or rest
+        end
+        if targetID and ns.RequestUnitMSP then
+            ns:RequestUnitMSP(targetID, true, true, false)
+            print(string.format("|cff8ab4f8[PadRP]|r Requested live RP profile from |cfffdd663%s|r...", shortKey or targetID))
+        end
+    elseif cmd == "open" or cmd == "view" or cmd == "inspect" then
+        local targetID, shortKey
+        if rest ~= "" then
+            if ns.ResolveRemotePlayerTarget then
+                targetID, shortKey = ns:ResolveRemotePlayerTarget(rest)
+            else
+                targetID = ns.GetMSPUnitID and ns:GetMSPUnitID(rest) or rest
+                shortKey = ns.GetUnitKey and ns:GetUnitKey(rest) or rest
+            end
+        elseif UnitExists("target") and UnitIsPlayer("target") then
+            targetID = ns.GetMSPUnitID and ns:GetMSPUnitID("target") or "target"
+            shortKey = ns.GetUnitKey and ns:GetUnitKey("target") or UnitName("target")
+        end
+
+        if targetID and shortKey then
+            if ns.RequestUnitMSP then
+                ns:RequestUnitMSP(targetID, true, true, false)
+            end
+            if ns.OpenTargetDossier then
+                ns:OpenTargetDossier(shortKey)
+            end
+        else
+            print("|cff8ab4f8[PadRP]|r Usage: /padrp open <CharacterName or RP Name> (or target a player).")
+        end
+    elseif cmd == "minimap" then
         if ns.ResetMinimapButton then
             ns:ResetMinimapButton()
         end

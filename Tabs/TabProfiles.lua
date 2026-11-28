@@ -76,13 +76,9 @@ function mod.Build(pProf)
         end
     end)
 
-    pProf.exportBtn = ns:CreateMaterialButton(pProf, "Export / Import Profile String", 260, 26, 16, -80, "AMBER", function()
-        UI:CommitModifiedBoxesToProfile(false)
-        local p7 = UI.tabPanels[7]
-        if p7 and p7.openExpBtn then
-            p7.openExpBtn:Click("LeftButton")
-        end
-    end)
+    pProf.listHint = pProf:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    pProf.listHint:SetJustifyH("LEFT")
+    pProf.listHint:SetText("Select a profile below to switch active persona & settings:")
 
     pProf.prevBtn = ns:CreateMaterialButton(pProf, "< Prev", 58, 26, 286, -80, nil, function()
         UI.profileListPage = math.max(1, (UI.profileListPage or 1) - 1)
@@ -123,7 +119,7 @@ function mod.Layout(pProf)
     }, 16, 16, 8)
 
     UI:LayoutRow(pProf, -80, {
-        { w = pProf.exportBtn, weight = 1 },
+        { w = pProf.listHint,  weight = 1, yOffset = -6 },
         { w = pProf.prevBtn,   fixed = 58 },
         { w = pProf.pageLabel, fixed = 74, yOffset = -6 },
         { w = pProf.nextBtn,   fixed = 58 },
