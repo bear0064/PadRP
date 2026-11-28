@@ -26,7 +26,7 @@ local sliceButtons = {}
 
 -- Dynamic page list built on open:
 -- MAIN (Page 1: 8 RP actions) -> CUSTOM_PAGE (Page 2: Custom /e, /s, /y) -> STD (1..N) -> STANDING -> DICE
--- Sub-views (not in main LB/RB ring): WALKUP, CURRENTLY, CUSTOM_EMOTE, CUSTOM_SAY, CUSTOM_YELL
+-- Sub-views (not in main LB/RB ring): WALKUP, CURRENTLY, CUSTOM_MENU, CUSTOM_EMOTE, CUSTOM_SAY, CUSTOM_YELL
 local pageList = {}
 local activePageIndex = 1
 local subViewMode = nil
@@ -334,6 +334,12 @@ local function SetCVarSafe(name, value)
     elseif type(SetCVar) == "function" then
         pcall(SetCVar, name, tostring(value))
     end
+end
+
+local function SetPropagateKeyboardInputSafe(frame, propagate)
+    if not frame or type(frame.SetPropagateKeyboardInput) ~= "function" then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    pcall(frame.SetPropagateKeyboardInput, frame, propagate and true or false)
 end
 
 local function StripColorCodes(str)
@@ -706,6 +712,11 @@ local function UnlockRightStickCamera(forceDefault)
         end
     end
     cameraLocked = false
+end
+
+function ns:ResetFlyoutWheelCamera()
+    UnlockRightStickCamera(true)
+    Notify("Restored GamePad camera speed.")
 end
 
 local function HasOtherPlayerTarget()
@@ -1801,7 +1812,9 @@ function ns:CloseFlyoutWheel()
     stickArmed = false
     if wheelFrame then
         wheelFrame:UnregisterEvent("PLAYER_TARGET_CHANGED")
-        wheelFrame:EnableGamePadButton(false)
+        if type(wheelFrame.EnableGamePadButton) == "function" then
+            pcall(wheelFrame.EnableGamePadButton, wheelFrame, false)
+        end
         SetWheelStickCapture(wheelFrame, false)
         wheelFrame:SetScript("OnUpdate", nil)
         wheelFrame:Hide()
@@ -1827,7 +1840,9 @@ function ns:ToggleFlyoutWheel()
     LockRightStickToWheel()
     wheelFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
     wheelFrame:Show()
-    wheelFrame:EnableGamePadButton(true)
+    if type(wheelFrame.EnableGamePadButton) == "function" then
+        pcall(wheelFrame.EnableGamePadButton, wheelFrame, true)
+    end
     SetWheelStickCapture(wheelFrame, WheelCaptureEnabled())
     wheelFrame:SetScript("OnUpdate", PollWheelStick)
     if ns.PlayUISound then pcall(ns.PlayUISound, ns) end
@@ -1835,8 +1850,7 @@ end
 
 local function HandleWheelSubcommand(cmd)
     if cmd == "resetcam" then
-        UnlockRightStickCamera(true)
-        Notify("Restored GamePad camera speed.")
+        ns:ResetFlyoutWheelCamera()
         return true
     elseif cmd == "capture" then
         local db = ns:EnsureFlyoutDB()
@@ -1879,8 +1893,7 @@ local function HookSlashCommands()
                 ns:ToggleFlyoutWheel()
                 return
             elseif cmd == "resetcam" then
-                UnlockRightStickCamera(true)
-                Notify("Restored GamePad camera speed.")
+                ns:ResetFlyoutWheelCamera()
                 return
             end
             return prevHandler(msg)
@@ -2041,7 +2054,9 @@ function ns:InitFlyoutWheel()
         subPageIndex = 1
         stickArmed = false
         self:UnregisterEvent("PLAYER_TARGET_CHANGED")
-        self:EnableGamePadButton(false)
+        if type(self.EnableGamePadButton) == "function" then
+            pcall(self.EnableGamePadButton, self, false)
+        end
         SetWheelStickCapture(self, false)
         self:SetScript("OnUpdate", nil)
     end)
@@ -2099,9 +2114,7 @@ function ns:InitFlyoutWheel()
             handled = false
         end
 
-        if not InCombatLockdown() and self.SetPropagateKeyboardInput then
-            self:SetPropagateKeyboardInput(not handled)
-        end
+        SetPropagateKeyboardInputSafe(self, not handled)
     end)
 
     pcall(wheelFrame.SetScript, wheelFrame, "OnGamePadStick", function(self, stick, x, y, len)
@@ -2115,9 +2128,7 @@ function ns:InitFlyoutWheel()
             local mag = tonumber(len) or math.sqrt((vx * vx) + (vy * vy))
             ProcessRightStickVector(vx, vy, mag)
         end
-        if not InCombatLockdown() and self.SetPropagateKeyboardInput then
-            self:SetPropagateKeyboardInput(not isRight)
-        end
+        SetPropagateKeyboardInputSafe(self, not isRight)
     end)
 
     if type(UISpecialFrames) == "table" then

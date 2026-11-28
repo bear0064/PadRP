@@ -250,7 +250,7 @@ local function ScrollFrameByDelta(scrollFrame, deltaPixels)
     end
 
     local cur = scrollFrame:GetVerticalScroll() or 0
-    local maxS = (scrollFrame.GetVerticalScrollRange and scrollFrame:GetVerticalScrollRange()) or 0
+    local maxS = (scrollFrame.GetVerticalScrollRange and scrollFrame.GetVerticalScrollRange()) or 0
     if maxS <= 2 then return false end
 
     local nextVal = math.max(0, math.min(maxS, cur + deltaPixels))
@@ -504,7 +504,7 @@ local function EnsureBindingOwner()
     bindingOwner:RegisterEvent("PLAYER_REGEN_ENABLED")
     bindingOwner:SetScript("OnEvent", function(_, event)
         if event == "PLAYER_REGEN_DISABLED" then
-            if ClearOverrideBindings then
+            if type(ClearOverrideBindings) == "function" then
                 pcall(ClearOverrideBindings, bindingOwner)
             end
             pendingBindingSync = true
@@ -521,8 +521,8 @@ local function EnsureBindingOwner()
 end
 
 local function BindPadClick(owner, key, buttonName)
-    if not SetOverrideBindingClick or not _G[buttonName] then return end
-    SetOverrideBindingClick(owner, true, key, buttonName, "LeftButton")
+    if type(SetOverrideBindingClick) ~= "function" or not _G[buttonName] then return end
+    pcall(SetOverrideBindingClick, owner, true, key, buttonName, "LeftButton")
 end
 
 function ns:UpdateControllerBindings()
@@ -542,8 +542,8 @@ function ns:UpdateControllerBindings()
         return
     end
 
-    if ClearOverrideBindings then
-        ClearOverrideBindings(owner)
+    if type(ClearOverrideBindings) == "function" then
+        pcall(ClearOverrideBindings, owner)
     end
 
     if nativeFrame then
@@ -1072,11 +1072,15 @@ function ns:CreateScrollableTextEditor(parent, placeholderText, x, y, width, hei
 
     editBox:SetScript("OnTextChanged", function(self, userInput)
         if userInput then container.isDirty = true end
-        ScrollingEdit_OnTextChanged(self, scrollFrame)
+        if type(ScrollingEdit_OnTextChanged) == "function" then
+            pcall(ScrollingEdit_OnTextChanged, self, scrollFrame)
+        end
         UpdateState()
     end)
     editBox:SetScript("OnCursorChanged", function(self, cx, cy, cw, ch)
-        ScrollingEdit_OnCursorChanged(self, cx, cy, cw, ch)
+        if type(ScrollingEdit_OnCursorChanged) == "function" then
+            pcall(ScrollingEdit_OnCursorChanged, self, cx, cy, cw, ch)
+        end
     end)
     editBox:SetScript("OnEditFocusGained", function()
         ns.activeEditBox = container

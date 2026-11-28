@@ -844,7 +844,7 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         end)
 
         local loadedLabel = (ns.profile.firstName and ns.profile.firstName ~= "") and ns.profile.firstName or (ns.profile.profileName or UnitName("player"))
-        print("|cff8ab4f8[PadRP]|r PadRP Suite v1.3.2 loaded. Profile: |cfffdd663" .. loadedLabel .. "|r.")
+        print("|cff8ab4f8[PadRP]|r PadRP Suite v1.3.3 loaded. Profile: |cfffdd663" .. loadedLabel .. "|r.")
     elseif event == "PLAYER_LOGOUT" then
         ns:SnapshotActiveProfile()
     elseif event == "PLAYER_FLAGS_CHANGED" and arg1 == "player" then
@@ -867,6 +867,22 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         end
     end
 end)
+
+local function ResetCameraCVarsFallback()
+    local function SetCamSpeed(name, val)
+        if C_CVar and type(C_CVar.SetCVar) == "function" then
+            pcall(C_CVar.SetCVar, name, tostring(val))
+        elseif type(SetCVar) == "function" then
+            pcall(SetCVar, name, tostring(val))
+        end
+    end
+    SetCamSpeed("GamePadCameraYawSpeed", 1)
+    SetCamSpeed("GamePadCameraPitchSpeed", 1)
+    if type(SetGamePadFreeLook) == "function" then
+        pcall(SetGamePadFreeLook, true)
+    end
+    print("|cff8ab4f8[PadRP]|r Restored GamePad camera speed.")
+end
 
 -- Unified /padrp and /padtoggle slash command router across all PadRP modules
 function ns:HandleSlashCommand(msg)
@@ -930,8 +946,12 @@ function ns:HandleSlashCommand(msg)
             _G.PadRP_CycleLanguageButton:Click("LeftButton")
         end
     elseif cmd == "resetcam" then
-        if SlashCmdList["PADRPWHEEL"] then
+        if ns.ResetFlyoutWheelCamera then
+            ns:ResetFlyoutWheelCamera()
+        elseif SlashCmdList["PADRPWHEEL"] then
             SlashCmdList["PADRPWHEEL"]("resetcam")
+        else
+            ResetCameraCVarsFallback()
         end
     elseif cmd == "scan" then
         if ns.ScanNearbyPlayers then
