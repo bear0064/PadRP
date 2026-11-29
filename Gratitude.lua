@@ -3,6 +3,7 @@ local _, ns = ...
 local recentThanks = {}
 local recentEventDedup = {}
 local sessionThanked = {}
+local knownAuraExpirations = {}
 local lastPhraseUsed = ""
 ns.lastHelper = nil
 
@@ -17,8 +18,8 @@ ns.GratitudeConfig = {
         OFF                = "Disabled (Off)",
     },
     pools = {
-        { key = "IC",      label = "1. In-Character: Buffs & Heals (IC)",      field = "icPhrases" },
-        { key = "OOC",     label = "2. Out-of-Character: Buffs & Heals (OOC)", field = "oocPhrases" },
+        { key = "IC",      label = "1. In-Character: Buffs & Heals (IC)",       field = "icPhrases" },
+        { key = "OOC",     label = "2. Out-of-Character: Buffs & Heals (OOC)",  field = "oocPhrases" },
         { key = "RES",     label = "3. Resurrections (Combat & Spirit Res)",    field = "resPhrases" },
         { key = "SUMMON",  label = "4. Warlock Summons & Soulstones",           field = "summonPhrases" },
         { key = "SPECIAL", label = "5. Portals, Healthstones & Major Cooldowns", field = "specialPhrases" },
@@ -212,7 +213,22 @@ function ns:QuickThankAction()
     end
 end
 
-local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, category)
+local function IsInMyGroup(cleanTarget, sourceUnit)
+    if sourceUnit then
+        if string.find(sourceUnit, "^party%d+") or string.find(sourceUnit, "^raid%d+") then
+            return true
+        end
+        if UnitInParty and UnitInParty(sourceUnit) then return true end
+        if UnitInRaid and UnitInRaid(sourceUnit) then return true end
+    end
+    if cleanTarget then
+        if UnitInParty and UnitInParty(cleanTarget) then return true end
+        if UnitInRaid and UnitInRaid(cleanTarget) then return true end
+    end
+    return false
+end
+
+local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, category, sourceUnit)
     local g = ns.db.gratitude
     if not g then return end
     local mode = NormalizeGratitudeMode(g.mode)
@@ -222,7 +238,7 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
     local cleanTarget = NormalizeUnitName(sourceName)
     if not cleanTarget then return end
 
-    if g.ignoreParty and (UnitInParty(cleanTarget) or UnitInRaid(cleanTarget)) then
+    if g.ignoreParty and IsInMyGroup(cleanTarget, sourceUnit) then
         return
     end
 
@@ -313,7 +329,7 @@ local function HandleCombatLogEventInternal()
     end
 
     if matchedAction then
-        QueueGratitudeForHelper(sourceGUID, sourceName, matchedAction, category)
+        QueueGratitudeForHelper(sourceGUID, sourceName, matchedAction, category, nil)
     end
 end
 
@@ -334,26 +350,66 @@ local function IsFriendlyOtherPlayerUnit(unitToken)
     return true
 end
 
+local function SeedExistingPlayerAuras()
+    wipe(knownAuraExpirations)
+    if not C_UnitAuras or not C_UnitAuras.GetAuraDataByIndex then return end
+    for i = 1, 40 do
+        local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
+        if not ok or not IsSafeValue(aura) or type(aura) ~= "table" then break end
+        local id = SafeNumber(aura.auraInstanceID)
+        local exp = SafeNumber(aura.expirationTime) or 0
+        if id then
+            knownAuraExpirations[id] = exp
+        end
+    end
+end
+
 local function HandlePlayerAuraUpdateInternal(updateInfo)
+    if not updateInfo or not C_UnitAuras then return end
+
+    if SafeBool(updateInfo.isFullUpdate) then
+        SeedExistingPlayerAuras()
+        return
+    end
+
+    if IsSafeValue(updateInfo.removedAuraInstanceIDs) and type(updateInfo.removedAuraInstanceIDs) == "table" then
+        for _, removedID in ipairs(updateInfo.removedAuraInstanceIDs) do
+            local id = SafeNumber(removedID)
+            if id then knownAuraExpirations[id] = nil end
+        end
+    end
+
     local g = ns.db and ns.db.gratitude
-    if not g or NormalizeGratitudeMode(g.mode) == "OFF" or not updateInfo or not C_UnitAuras then return end
+    if not g or NormalizeGratitudeMode(g.mode) == "OFF" then return end
     if InCombatLockdown and InCombatLockdown() then return end
 
     local aurasToCheck = {}
+
     if IsSafeValue(updateInfo.addedAuras) and type(updateInfo.addedAuras) == "table" then
         for _, aura in ipairs(updateInfo.addedAuras) do
             if IsSafeValue(aura) and type(aura) == "table" then
+                local id = SafeNumber(aura.auraInstanceID)
+                local exp = SafeNumber(aura.expirationTime) or 0
+                if id then knownAuraExpirations[id] = exp end
                 table.insert(aurasToCheck, aura)
             end
         end
     end
+
     if IsSafeValue(updateInfo.updatedAuraInstanceIDs) and type(updateInfo.updatedAuraInstanceIDs) == "table"
         and C_UnitAuras.GetAuraDataByAuraInstanceID then
         for _, instanceID in ipairs(updateInfo.updatedAuraInstanceIDs) do
-            if IsSafeValue(instanceID) then
-                local okAura, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, "player", instanceID)
+            local id = SafeNumber(instanceID)
+            if id then
+                local okAura, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, "player", id)
                 if okAura and IsSafeValue(aura) and type(aura) == "table" then
-                    table.insert(aurasToCheck, aura)
+                    local newExp = SafeNumber(aura.expirationTime) or 0
+                    local oldExp = knownAuraExpirations[id]
+                    knownAuraExpirations[id] = newExp
+                    -- Only trigger on a genuine duration refresh, not stack/tooltip ticks
+                    if oldExp and newExp > (oldExp + 1.5) then
+                        table.insert(aurasToCheck, aura)
+                    end
                 end
             end
         end
@@ -374,9 +430,9 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
             if casterName then
                 local category = ClassifySpellCategory("SPELL_AURA_APPLIED", spellName)
                 if (category == "SUMMON" or category == "SPECIAL") and g.thankSpecial then
-                    QueueGratitudeForHelper(casterGUID, casterName, spellName, category)
+                    QueueGratitudeForHelper(casterGUID, casterName, spellName, category, sourceUnit)
                 elseif g.thankBuffs then
-                    QueueGratitudeForHelper(casterGUID, casterName, spellName, category)
+                    QueueGratitudeForHelper(casterGUID, casterName, spellName, category, sourceUnit)
                 end
             end
         end
@@ -388,15 +444,20 @@ function ns:InitGratitude()
     ns.db.gratitude.mode = NormalizeGratitudeMode(ns.db.gratitude.mode)
     ns:CreateBindButton("PadRP_QuickThankButton", function() ns:QuickThankAction() end)
 
+    SeedExistingPlayerAuras()
+
     local frame = CreateFrame("Frame")
     frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     frame:RegisterEvent("UNIT_AURA")
+    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 
     frame:SetScript("OnEvent", function(_, event, unitTarget, updateInfo)
         if event == "COMBAT_LOG_EVENT_UNFILTERED" then
             pcall(HandleCombatLogEventInternal)
         elseif event == "UNIT_AURA" and SafeString(unitTarget) == "player" then
             pcall(HandlePlayerAuraUpdateInternal, updateInfo)
+        elseif event == "PLAYER_ENTERING_WORLD" then
+            pcall(SeedExistingPlayerAuras)
         end
     end)
 end
