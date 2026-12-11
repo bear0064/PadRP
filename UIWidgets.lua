@@ -116,6 +116,34 @@ local NATIVE_CONTROL_BACKDROP = {
     insets   = { left = 1, right = 1, top = 1, bottom = 1 },
 }
 
+local function IsSafeNumber(val)
+    if type(val) ~= "number" then return false end
+    if type(issecretvalue) == "function" and issecretvalue(val) then return false end
+    return true
+end
+
+local function SafeGetVerticalScroll(scrollFrame)
+    if not scrollFrame or type(scrollFrame.GetVerticalScroll) ~= "function" then
+        return 0
+    end
+    local ok, cur = pcall(scrollFrame.GetVerticalScroll, scrollFrame)
+    if ok and IsSafeNumber(cur) then
+        return cur
+    end
+    return 0
+end
+
+local function SafeGetVerticalScrollRange(scrollFrame)
+    if not scrollFrame or type(scrollFrame.GetVerticalScrollRange) ~= "function" then
+        return 0
+    end
+    local ok, range = pcall(scrollFrame.GetVerticalScrollRange, scrollFrame)
+    if ok and IsSafeNumber(range) then
+        return range
+    end
+    return 0
+end
+
 function ns:GetUITheme()
     local ui = ns.db and ns.db.ui
     if ui and ui.theme == "NATIVE" then
@@ -245,18 +273,18 @@ local function CountDisplayChars(str)
 end
 
 local function ScrollFrameByDelta(scrollFrame, deltaPixels)
-    if not scrollFrame or not scrollFrame.GetVerticalScroll or not scrollFrame.SetVerticalScroll then
+    if not scrollFrame or type(scrollFrame.SetVerticalScroll) ~= "function" then
         return false
     end
 
-    local cur = scrollFrame:GetVerticalScroll() or 0
-    local maxS = (scrollFrame.GetVerticalScrollRange and scrollFrame.GetVerticalScrollRange()) or 0
+    local cur = SafeGetVerticalScroll(scrollFrame)
+    local maxS = SafeGetVerticalScrollRange(scrollFrame)
     if maxS <= 2 then return false end
 
     local nextVal = math.max(0, math.min(maxS, cur + deltaPixels))
     if math.abs(nextVal - cur) < 0.5 then return false end
 
-    scrollFrame:SetVerticalScroll(nextVal)
+    pcall(scrollFrame.SetVerticalScroll, scrollFrame, nextVal)
     return true
 end
 
@@ -800,10 +828,10 @@ function ns:MoveControllerFocus(dir)
 
         if bestCandidate.glanceScrollFrame and bestCandidate.glanceIndex then
             local sf = bestCandidate.glanceScrollFrame
-            local maxS = (sf.GetVerticalScrollRange and sf:GetVerticalScrollRange()) or 0
-            if maxS > 0 then
+            local maxS = SafeGetVerticalScrollRange(sf)
+            if maxS > 0 and type(sf.SetVerticalScroll) == "function" then
                 local targetScroll = math.max(0, math.min(maxS, (bestCandidate.glanceIndex - 1) * 112))
-                sf:SetVerticalScroll(targetScroll)
+                pcall(sf.SetVerticalScroll, sf, targetScroll)
             end
         end
         return

@@ -5,7 +5,6 @@ BINDING_NAME_PADRP_TOGGLE_FLYOUT = "PadRP: Open / Close RP Flyout Wheel"
 BINDING_NAME_PADRP_TOGGLE_UI = "PadRP: Open / Close Main Menu"
 BINDING_NAME_PADRP_TOGGLE_IC = "PadRP: Toggle IC / OOC"
 BINDING_NAME_PADRP_CYCLE_WALKUP = "PadRP: Cycle Walk-Up Status"
-BINDING_NAME_PADRP_DO_SIT = "PadRP: Sit / Rest (/sit)"
 BINDING_NAME_PADRP_QUICK_THANK = "PadRP: Quick Thank Helper"
 BINDING_NAME_PADRP_INSPECT_TARGET = "PadRP: Inspect Target RP"
 
@@ -1161,6 +1160,33 @@ local function BuildCustomChannelSlices(kind, channel, bucket, headerLabel, subT
     return title, list
 end
 
+local function BuildQuickThankSliceInfo(targetKey, targetName)
+    local gMode = (ns.NormalizeGratitudeMode and ns.db and ns.db.gratitude)
+        and ns:NormalizeGratitudeMode(ns.db.gratitude.mode)
+        or (ns.db and ns.db.gratitude and ns.db.gratitude.mode)
+        or "DEFAULT_NO_WHISPER"
+    if gMode == "OFF" then
+        return "|cff888888Disabled|r", true
+    end
+
+    local now = (GetTime and GetTime()) or 0
+    local helper = ns.lastHelper
+    local helperAge = (helper and helper.time) and (now - helper.time) or nil
+    local helperDisplay = nil
+    if helper and helper.name then
+        helperDisplay = (ns.GetUnitRPName and ns:GetUnitRPName(helper.name, true)) or helper.name
+    end
+
+    if helperDisplay and helperAge and helperAge < 20 then
+        return "|cff81c995" .. ShortenLabel(helperDisplay, 13) .. "|r", false
+    elseif targetKey and targetName then
+        return "|cff8ab4f8" .. ShortenLabel(targetName, 13) .. "|r", false
+    elseif helperDisplay and helperAge and helperAge < 180 then
+        return "|cfffdd663" .. ShortenLabel(helperDisplay, 13) .. "|r", false
+    end
+    return "/thank", false
+end
+
 local function BuildCurrentSlices()
     local db = ns:EnsureFlyoutDB()
     local isIC = ns.profile and ns.profile.isIC
@@ -1236,6 +1262,7 @@ local function BuildCurrentSlices()
         local activeLang = GetActiveLanguageInfo()
         local langLabel = ShortenLabel((activeLang and activeLang.name) or "Default", 13)
         local targetColor = targetHasRP and "|cff81c995" or "|cff8ab4f8"
+        local qtSub, qtDisabled = BuildQuickThankSliceInfo(targetKey, targetName)
         return meta.title, {
             {
                 label = "IC / OOC",
@@ -1298,10 +1325,19 @@ local function BuildCurrentSlices()
                 end,
             },
             {
-                label = "Sit",
-                sub = "/sit",
-                icon = "Interface\\Icons\\INV_Drink_05",
-                onSelect = function() ns:TriggerFlyoutStandardEmote("SIT"); ns:CloseFlyoutWheel() end,
+                label = "Quick Thank",
+                sub = qtSub,
+                icon = "Interface\\Icons\\Spell_Holy_Heal",
+                disabled = qtDisabled,
+                onSelect = function()
+                    if not qtDisabled and CanAct() then
+                        if ns.QuickThankAction then
+                            ns:QuickThankAction()
+                        end
+                        if ns.PlayUISound then pcall(ns.PlayUISound, ns) end
+                        ns:CloseFlyoutWheel()
+                    end
+                end,
             },
         }
     elseif meta.kind == "CUSTOM_PAGE" then
@@ -1920,10 +1956,6 @@ function PadRP_CycleWalkUp()
         if ns.RefreshControllerUI then pcall(ns.RefreshControllerUI, ns) end
         if ns.RefreshMinimapButton then pcall(ns.RefreshMinimapButton, ns) end
     end
-end
-
-function PadRP_DoSit()
-    ns:TriggerFlyoutStandardEmote("SIT")
 end
 
 function PadRP_QuickThank()

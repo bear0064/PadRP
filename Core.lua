@@ -8,7 +8,6 @@ BINDING_NAME_CLICK_PadRP_InspectTargetButton_LeftButton = "Inspect Target RP & A
 BINDING_NAME_CLICK_PadRP_ToggleICButton_LeftButton = "Toggle IC / OOC Status"
 BINDING_NAME_CLICK_PadRP_CycleWalkUpButton_LeftButton = "Cycle Walk-Up RP Flag (Open / Ask / Closed)"
 BINDING_NAME_CLICK_PadRP_ToggleWalkButton_LeftButton = "Toggle RP Walk / Run Speed"
-BINDING_NAME_CLICK_PadRP_DoSitButton_LeftButton = "RP Sit / Rest (/sit)"
 
 local defaultSettings = {
     ui = {
@@ -716,12 +715,6 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
             if ns.RefreshMinimapButton then ns:RefreshMinimapButton() end
         end)
 
-        ns:CreateBindButton("PadRP_DoSitButton", function()
-            DoEmote("SIT")
-            ns:PlayUISound()
-            if ns.ShowStatusToast then ns:ShowStatusToast("Sitting / Resting (/sit)") end
-        end)
-
         ns:CreateBindButton("PadRP_ToggleWalkButton", function()
             ns:PlayUISound()
             if ns.ShowStatusToast then
@@ -816,6 +809,10 @@ function ns:HandleSlashCommand(msg)
             end
         else
             print("|cff8ab4f8[PadRP]|r Usage: /padrp open <CharacterName or RP Name> (or target a player).")
+        end
+    elseif cmd == "thank" or cmd == "quickthank" then
+        if ns.QuickThankAction then
+            ns:QuickThankAction()
         end
     elseif cmd == "minimap" then
         if ns.ResetMinimapButton then

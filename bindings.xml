@@ -14,9 +14,6 @@
     <Binding name="PADRP_TOGGLE_WALK" category="ADDONS">
         if PadRP_ToggleWalk then PadRP_ToggleWalk() end
     </Binding>
-    <Binding name="PADRP_DO_SIT" category="ADDONS">
-        if PadRP_DoSit then PadRP_DoSit() end
-    </Binding>
     <Binding name="PADRP_QUICK_THANK" category="ADDONS">
         if PadRP_QuickThank then PadRP_QuickThank() end
     </Binding>

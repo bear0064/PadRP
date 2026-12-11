@@ -7,14 +7,17 @@ local knownAuraExpirations = {}
 local lastPhraseUsed = ""
 ns.lastHelper = nil
 
+-- Synchronous engine-block detection so protected-action blocks don't fake-succeed
+local checkingActionBlock = false
+local wasActionBlocked = false
+
 ns.GratitudeConfig = {
     defaultMode = "DEFAULT_NO_WHISPER",
-    modes = { "DEFAULT_NO_WHISPER", "DO_EMOTE", "MANUAL", "WHISPER", "OFF" },
+    modes = { "DEFAULT_NO_WHISPER", "DO_EMOTE", "MANUAL", "OFF" },
     modeLabels = {
-        DEFAULT_NO_WHISPER = "Default (No Whisper: Pool Emote / /thank)",
-        DO_EMOTE           = "Blizzard Voice Emote (/thank)",
-        MANUAL             = "Manual Only (Quick-Thank Controller Bind)",
-        WHISPER            = "Opt-In Whisper (/w)",
+        DEFAULT_NO_WHISPER = "Smart Auto (/e Pool: Instance & Manual, /thank: Outdoors)",
+        DO_EMOTE           = "Blizzard Voice Emote (/thank Only)",
+        MANUAL             = "Manual Only (Custom /e Pool via Quick-Thank Bind)",
         OFF                = "Disabled (Off)",
     },
     pools = {
@@ -55,10 +58,8 @@ end
 function ns:NormalizeGratitudeMode(rawMode)
     local fallback = ns.GratitudeConfig.defaultMode or "DEFAULT_NO_WHISPER"
     local m = tostring(rawMode or fallback)
-    if m == "SMART" or m == "AUTO_EMOTE" then
-        return "DEFAULT_NO_WHISPER"
-    elseif m == "AUTO_WHISPER" then
-        return "WHISPER"
+    if m == "SMART" or m == "AUTO_EMOTE" or m == "WHISPER" or m == "AUTO_WHISPER" then
+        return fallback
     end
     return MODE_LABELS[m] and m or fallback
 end
@@ -84,6 +85,91 @@ local function NormalizeUnitName(rawName)
     return shortName
 end
 
+local function IsInMyGroup(cleanTarget, sourceUnit)
+    if sourceUnit then
+        if string.match(sourceUnit, "^party%d+$") or string.match(sourceUnit, "^raid%d+$") then
+            return true
+        end
+        if UnitInParty then
+            local ok, inP = pcall(UnitInParty, sourceUnit)
+            if ok and SafeBool(inP) then return true end
+        end
+        if UnitInRaid then
+            local ok, inR = pcall(UnitInRaid, sourceUnit)
+            if ok and SafeBool(inR) then return true end
+        end
+    end
+    if not cleanTarget or cleanTarget == "" then return false end
+    local shortName = strsplit("-", cleanTarget)
+    if UnitInParty then
+        local ok1, inP1 = pcall(UnitInParty, cleanTarget)
+        if ok1 and SafeBool(inP1) then return true end
+    end
+    if UnitInRaid then
+        local ok1, inR1 = pcall(UnitInRaid, cleanTarget)
+        if ok1 and SafeBool(inR1) then return true end
+    end
+    if shortName and shortName ~= cleanTarget then
+        if UnitInParty then
+            local ok2, inP2 = pcall(UnitInParty, shortName)
+            if ok2 and SafeBool(inP2) then return true end
+        end
+        if UnitInRaid then
+            local ok2, inR2 = pcall(UnitInRaid, shortName)
+            if ok2 and SafeBool(inR2) then return true end
+        end
+    end
+    return false
+end
+
+local function UnitTokenMatchesName(unitToken, cleanTarget)
+    if not unitToken or not cleanTarget then return false end
+    local okEx, ex = pcall(UnitExists, unitToken)
+    if not okEx or not SafeBool(ex) then return false end
+    local okPl, isPl = pcall(UnitIsPlayer, unitToken)
+    if not okPl or not SafeBool(isPl) then return false end
+    local okMe, isMe = pcall(UnitIsUnit, unitToken, "player")
+    if not okMe or SafeBool(isMe) then return false end
+
+    local okFull, fullName = pcall(function()
+        return (GetUnitName and GetUnitName(unitToken, true)) or UnitName(unitToken)
+    end)
+    local normFull = okFull and NormalizeUnitName(fullName) or nil
+    if normFull and string.lower(normFull) == string.lower(cleanTarget) then
+        return true
+    end
+
+    local okShort, shortName = pcall(UnitName, unitToken)
+    local safeShort = okShort and SafeString(shortName) or nil
+    local targetShort = strsplit("-", cleanTarget)
+    if safeShort and targetShort and string.lower(safeShort) == string.lower(targetShort) then
+        return true
+    end
+    return false
+end
+
+local function ResolveLiveUnitToken(cleanTarget)
+    if not cleanTarget or cleanTarget == "" then return nil end
+    if UnitTokenMatchesName("target", cleanTarget) then return "target" end
+    if UnitTokenMatchesName("mouseover", cleanTarget) then return "mouseover" end
+
+    for i = 1, 4 do
+        local u = "party" .. i
+        if UnitTokenMatchesName(u, cleanTarget) then return u end
+    end
+    if IsInRaid and IsInRaid() then
+        for i = 1, 40 do
+            local u = "raid" .. i
+            if UnitTokenMatchesName(u, cleanTarget) then return u end
+        end
+    end
+    for i = 1, 40 do
+        local u = "nameplate" .. i
+        if UnitTokenMatchesName(u, cleanTarget) then return u end
+    end
+    return nil
+end
+
 function ns:GetGratitudeModeLabel()
     local activeMode = NormalizeGratitudeMode(ns.db and ns.db.gratitude and ns.db.gratitude.mode)
     return MODE_LABELS[activeMode] or activeMode
@@ -100,6 +186,7 @@ function ns:CycleGratitudeMode()
         end
     end
     ns.db.gratitude.mode = MODES[idx]
+    if ns.SnapshotActiveProfile then ns:SnapshotActiveProfile() end
     print("|cff8ab4f8[PadRP]|r Gratitude Mode: |cfffdd663" .. ns:GetGratitudeModeLabel() .. "|r")
     if ns.RefreshControllerUI then ns:RefreshControllerUI() end
 end
@@ -134,7 +221,7 @@ local function ClassifySpellCategory(subEvent, spellName)
 end
 
 local function PickRandomPhrase(category)
-    local g = ns.db.gratitude
+    local g = (ns.db and ns.db.gratitude) or {}
     local pool
 
     if category == "RES" then
@@ -144,19 +231,32 @@ local function PickRandomPhrase(category)
     elseif category == "SPECIAL" then
         pool = g.specialPhrases
     else
-        pool = ns.profile.isIC and g.icPhrases or g.oocPhrases
+        local isIC = (ns.profile and ns.profile.isIC) and true or false
+        pool = isIC and g.icPhrases or g.oocPhrases
     end
 
     if not pool or type(pool) ~= "table" or #pool == 0 then
         pool = { "nods respectfully to %name in gratitude for the %spell." }
     end
 
-    local chosen = pool[math.random(1, #pool)]
-    if #pool > 1 and chosen == lastPhraseUsed then
-        chosen = pool[(math.random(1, #pool - 1) % #pool) + 1]
+    local idx = math.random(1, #pool)
+    if #pool > 1 and pool[idx] == lastPhraseUsed then
+        idx = (idx % #pool) + 1
     end
+    local chosen = pool[idx]
     lastPhraseUsed = chosen
     return chosen
+end
+
+local function SafeExecuteProtected(fn, ...)
+    checkingActionBlock = true
+    wasActionBlocked = false
+    local ok = pcall(fn, ...)
+    checkingActionBlock = false
+    if not ok or wasActionBlocked then
+        return false
+    end
+    return true
 end
 
 function ns:PerformThank(targetRawName, spellLabel, isManualHardwarePress, category)
@@ -173,63 +273,68 @@ function ns:PerformThank(targetRawName, spellLabel, isManualHardwarePress, categ
     end
 
     local inInstance = IsInInstance and select(1, IsInInstance())
+    local unitToken = ResolveLiveUnitToken(cleanTarget)
     local sentOk = false
 
-    if mode == "WHISPER" then
-        local template = PickRandomPhrase(category or "STANDARD")
-        local formatted = ns:FormatTokens(template, cleanTarget, spellLabel or "aid")
-        sentOk = pcall(SendChatMessage, formatted, "WHISPER", nil, cleanTarget) and true or false
-        if not sentOk then
-            sentOk = pcall(DoEmote, "THANK", cleanTarget) and true or false
+    if mode == "DO_EMOTE" then
+        -- Blizzard Voice Emote Only: always use /thank (auto and manual)
+        if unitToken then
+            sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
+        else
+            sentOk = SafeExecuteProtected(DoEmote, "THANK")
         end
-    elseif mode == "DO_EMOTE" and not isManualHardwarePress then
-        sentOk = pcall(DoEmote, "THANK", cleanTarget) and true or false
     elseif isManualHardwarePress or inInstance then
+        -- Custom /e phrase pool on manual hardware press or inside instances
         local template = PickRandomPhrase(category or "STANDARD")
-        local formatted = ns:FormatTokens(template, cleanTarget, spellLabel or "aid")
-        sentOk = pcall(SendChatMessage, formatted, "EMOTE") and true or false
+        local formatted = (ns.FormatTokens and ns:FormatTokens(template, cleanTarget, spellLabel or "aid"))
+            or string.format("thanks %s for the %s.", cleanTarget, spellLabel or "aid")
+        sentOk = SafeExecuteProtected(SendChatMessage, formatted, "EMOTE")
         if not sentOk then
-            sentOk = pcall(DoEmote, "THANK", cleanTarget) and true or false
+            if unitToken then
+                sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
+            else
+                sentOk = SafeExecuteProtected(DoEmote, "THANK")
+            end
         end
     else
-        sentOk = pcall(DoEmote, "THANK", cleanTarget) and true or false
+        -- Smart Auto outdoors: Blizzard /thank (open-world /e is hardware-gated by WoW)
+        if unitToken then
+            sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
+        else
+            sentOk = SafeExecuteProtected(DoEmote, "THANK")
+        end
     end
 
     if sentOk then
-        local displayName = ns:GetUnitRPName(cleanTarget, true)
+        local displayName = (ns.GetUnitRPName and ns:GetUnitRPName(cleanTarget, true)) or cleanTarget
         print(string.format("|cff81c995[PadRP]|r Thanked |cfffdd663%s|r (%s).", displayName, spellLabel or "aid"))
     end
     return sentOk
 end
 
 function ns:QuickThankAction()
+    local mode = NormalizeGratitudeMode(ns.db and ns.db.gratitude and ns.db.gratitude.mode)
+    if mode == "OFF" then return end
+
+    local now = GetTime()
+    -- Prioritize a recent helper within 20s even if another RP partner is targeted
+    if ns.lastHelper and (now - ns.lastHelper.time) < 20 then
+        ns:PerformThank(ns.lastHelper.name, ns.lastHelper.spellName, true, ns.lastHelper.category)
+        return
+    end
+
     if UnitExists("target") and UnitIsPlayer("target") and not UnitIsUnit("target", "player") then
         local targetName = (GetUnitName and GetUnitName("target", true)) or UnitName("target")
         ns:PerformThank(targetName, "assistance", true, "STANDARD")
-    elseif ns.lastHelper and (GetTime() - ns.lastHelper.time) < 180 then
+    elseif ns.lastHelper and (now - ns.lastHelper.time) < 180 then
         ns:PerformThank(ns.lastHelper.name, ns.lastHelper.spellName, true, ns.lastHelper.category)
     else
-        DoEmote("THANK")
+        SafeExecuteProtected(DoEmote, "THANK")
     end
-end
-
-local function IsInMyGroup(cleanTarget, sourceUnit)
-    if sourceUnit then
-        if string.find(sourceUnit, "^party%d+") or string.find(sourceUnit, "^raid%d+") then
-            return true
-        end
-        if UnitInParty and UnitInParty(sourceUnit) then return true end
-        if UnitInRaid and UnitInRaid(sourceUnit) then return true end
-    end
-    if cleanTarget then
-        if UnitInParty and UnitInParty(cleanTarget) then return true end
-        if UnitInRaid and UnitInRaid(cleanTarget) then return true end
-    end
-    return false
 end
 
 local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, category, sourceUnit)
-    local g = ns.db.gratitude
+    local g = ns.db and ns.db.gratitude
     if not g then return end
     local mode = NormalizeGratitudeMode(g.mode)
     g.mode = mode
@@ -245,17 +350,25 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
     local safeKey = SafeString(sourceKey)
     local cooldownKey = safeKey or string.lower(cleanTarget)
     local now = GetTime()
-    local dedupKey = cooldownKey .. ":" .. tostring(category or "STANDARD") .. ":" .. string.lower(tostring(matchedAction or ""))
+
+    -- Unified dedup key prevents CLEU + UNIT_AURA / RESURRECT_REQUEST double-fires
+    local dedupKey = string.lower(cleanTarget) .. ":" .. tostring(category or "STANDARD")
     if recentEventDedup[dedupKey] and (now - recentEventDedup[dedupKey]) < 3.0 then
         return
     end
     recentEventDedup[dedupKey] = now
 
-    ns.lastHelper = { name = cleanTarget, spellName = matchedAction, category = category, time = now }
+    ns.lastHelper = {
+        name = cleanTarget,
+        spellName = matchedAction,
+        category = category,
+        time = now,
+    }
     if ns.RefreshTargetHUD then ns:RefreshTargetHUD() end
 
     if mode == "MANUAL" then
-        print(string.format("|cff8ab4f8[PadRP]|r %s cast |cfffdd663%s|r on you. Press Quick-Thank to respond!", ns:GetUnitRPName(cleanTarget, true), matchedAction))
+        local displayName = (ns.GetUnitRPName and ns:GetUnitRPName(cleanTarget, true)) or cleanTarget
+        print(string.format("|cff8ab4f8[PadRP]|r %s cast |cfffdd663%s|r on you. Press Quick-Thank to respond!", displayName, matchedAction))
         return
     end
 
@@ -268,21 +381,26 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
         return
     end
 
-    recentThanks[cooldownKey] = now
-    sessionThanked[cooldownKey] = true
+    local function ExecuteAutoThank()
+        local ok = ns:PerformThank(cleanTarget, matchedAction, false, category)
+        if ok then
+            recentThanks[cooldownKey] = GetTime()
+            sessionThanked[cooldownKey] = true
+        end
+    end
 
     if C_Timer and C_Timer.After then
-        C_Timer.After(1.2, function()
-            ns:PerformThank(cleanTarget, matchedAction, false, category)
-        end)
+        C_Timer.After(1.2, ExecuteAutoThank)
     else
-        ns:PerformThank(cleanTarget, matchedAction, false, category)
+        ExecuteAutoThank()
     end
 end
 
 local function HandleCombatLogEventInternal()
     local g = ns.db and ns.db.gratitude
-    if not g or NormalizeGratitudeMode(g.mode) == "OFF" or not CombatLogGetCurrentEventInfo then return end
+    if not g or NormalizeGratitudeMode(g.mode) == "OFF" or not CombatLogGetCurrentEventInfo then
+        return
+    end
 
     local ok, _, rawSubEvent, _, rawSourceGUID, rawSourceName, rawSourceFlags, _, rawDestGUID, _, _, _, _, rawSpellName, _, rawArg15, rawArg16 = pcall(CombatLogGetCurrentEventInfo)
     if not ok then return end
@@ -315,7 +433,7 @@ local function HandleCombatLogEventInternal()
         elseif g.thankBuffs then
             matchedAction = spellName or "buff"
         end
-    elseif subEvent == "SPELL_HEAL" and g.thankHeals and not InCombatLockdown() then
+    elseif subEvent == "SPELL_HEAL" and g.thankHeals and not (InCombatLockdown and InCombatLockdown()) then
         local healAmount = SafeNumber(rawArg15)
         local overhealAmount = SafeNumber(rawArg16) or 0
         local maxHP = SafeNumber(UnitHealthMax("player"))
@@ -351,7 +469,11 @@ local function IsFriendlyOtherPlayerUnit(unitToken)
 end
 
 local function SeedExistingPlayerAuras()
-    wipe(knownAuraExpirations)
+    if type(wipe) == "function" then
+        wipe(knownAuraExpirations)
+    else
+        knownAuraExpirations = {}
+    end
     if not C_UnitAuras or not C_UnitAuras.GetAuraDataByIndex then return end
     for i = 1, 40 do
         local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
@@ -418,7 +540,9 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
     for _, aura in ipairs(aurasToCheck) do
         local sourceUnit = SafeString(aura.sourceUnit)
         local isHelpful = SafeBool(aura.isHelpful)
-        if isHelpful and sourceUnit and IsFriendlyOtherPlayerUnit(sourceUnit) then
+        local duration = SafeNumber(aura.duration)
+        -- Skip passive pulsing auras (duration == 0, such as Paladin Auras / Totems)
+        if isHelpful and sourceUnit and (not duration or duration > 0) and IsFriendlyOtherPlayerUnit(sourceUnit) then
             local okName, rawCasterName = pcall(function()
                 return (GetUnitName and GetUnitName(sourceUnit, true)) or UnitName(sourceUnit)
             end)
@@ -447,17 +571,47 @@ function ns:InitGratitude()
     SeedExistingPlayerAuras()
 
     local frame = CreateFrame("Frame")
+    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
     frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
     frame:RegisterEvent("UNIT_AURA")
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+    frame:RegisterEvent("RESURRECT_REQUEST")
+    frame:RegisterEvent("CONFIRM_SUMMON")
+    frame:RegisterEvent("ADDON_ACTION_BLOCKED")
 
-    frame:SetScript("OnEvent", function(_, event, unitTarget, updateInfo)
-        if event == "COMBAT_LOG_EVENT_UNFILTERED" then
-            pcall(HandleCombatLogEventInternal)
-        elseif event == "UNIT_AURA" and SafeString(unitTarget) == "player" then
-            pcall(HandlePlayerAuraUpdateInternal, updateInfo)
+    frame:SetScript("OnEvent", function(_, event, arg1, arg2)
+        if event == "ADDON_ACTION_BLOCKED" then
+            if checkingActionBlock and arg1 == ns.AddonName then
+                wasActionBlocked = true
+            end
+            return
         elseif event == "PLAYER_ENTERING_WORLD" then
             pcall(SeedExistingPlayerAuras)
+        elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+            pcall(HandleCombatLogEventInternal)
+        elseif event == "UNIT_AURA" and SafeString(arg1) == "player" then
+            pcall(HandlePlayerAuraUpdateInternal, arg2)
+        elseif event == "RESURRECT_REQUEST" then
+            local g = ns.db and ns.db.gratitude
+            local caster = SafeString(arg1)
+            if g and g.thankRes and caster and caster ~= "" then
+                pcall(QueueGratitudeForHelper, nil, caster, "resurrection", "RES", nil)
+            end
+        elseif event == "CONFIRM_SUMMON" then
+            local g = ns.db and ns.db.gratitude
+            if g and g.thankSpecial then
+                local okS, summoner = pcall(function()
+                    if C_SummonInfo and C_SummonInfo.GetSummonConfirmSummoner then
+                        return C_SummonInfo.GetSummonConfirmSummoner()
+                    elseif GetSummonConfirmSummoner then
+                        return GetSummonConfirmSummoner()
+                    end
+                    return nil
+                end)
+                local safeSummoner = okS and SafeString(summoner) or nil
+                if safeSummoner and safeSummoner ~= "" then
+                    pcall(QueueGratitudeForHelper, nil, safeSummoner, "summon", "SUMMON", nil)
+                end
+            end
         end
     end)
 end
