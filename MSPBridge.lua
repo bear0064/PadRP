@@ -192,10 +192,21 @@ end
 
 function ns:BuildLocalMSPFields()
     local p = ns.profile
-    local fullName = (p.firstName and p.firstName ~= "") and p.firstName or UnitName("player")
-    if p.lastName and strtrim(p.lastName) ~= "" then
-        fullName = fullName .. " " .. strtrim(p.lastName)
+    local cleanPrefix = strtrim(p.titlePrefix or "")
+    local baseFirst = (p.firstName and strtrim(p.firstName) ~= "") and strtrim(p.firstName) or (UnitName("player") or "")
+    local cleanLast = strtrim(p.lastName or "")
+
+    local nameParts = {}
+    if cleanPrefix ~= "" then
+        table.insert(nameParts, cleanPrefix)
     end
+    if baseFirst ~= "" then
+        table.insert(nameParts, baseFirst)
+    end
+    if cleanLast ~= "" then
+        table.insert(nameParts, cleanLast)
+    end
+    local fullName = table.concat(nameParts, " ")
 
     local wuMode = p.walkUp or "WELCOME"
     local wuPrefix = WALKUP_OOC_PREFIX[wuMode] or "[Walk-Ups Welcome]"
@@ -203,7 +214,7 @@ function ns:BuildLocalMSPFields()
     if p.pronouns and strtrim(p.pronouns) ~= "" then
         table.insert(coParts, "[Pronouns: " .. strtrim(p.pronouns) .. "]")
     end
-    local oocText = strtrim(p.oocInfo or "")
+    local oocText = strtrim(p.oocNotes or p.oocInfo or "")
     if oocText ~= "" then
         table.insert(coParts, oocText)
     end
@@ -212,7 +223,7 @@ function ns:BuildLocalMSPFields()
         VP = "3",
         VA = "PadRP/5.8",
         IC = (p.icon and p.icon ~= "") and p.icon or "INV_Helmet_46",
-        PX = p.titlePrefix or "",
+        PX = cleanPrefix,
         NA = fullName,
         NH = p.houseName or "",
         NI = p.nickname or "",
@@ -425,6 +436,9 @@ function ns:SyncMSP()
             pcall(_G.msp.Update, _G.msp)
         end
     end
+
+    if ns.RefreshUnitTooltipNow then ns:RefreshUnitTooltipNow() end
+    if ns.RefreshAllNameplates then ns:RefreshAllNameplates() end
 end
 
 function ns:ClearMSPCache()
@@ -483,8 +497,18 @@ end
 function ns:GetUnitRPName(unitOrName, firstNameOnly)
     local cached = ns:GetCachedMSP(unitOrName)
     if ns.db.gratitude.useRPNames and cached and cached.NA and cached.NA ~= "" then
-        local cleanName = string.gsub(cached.NA, "|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-        if firstNameOnly then return strsplit(" ", cleanName) end
+        local cleanName = strtrim(string.gsub(cached.NA, "|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+        if firstNameOnly then
+            local stripped = cleanName
+            local px = strtrim(tostring(cached.PX or ""))
+            if px ~= "" and string.lower(string.sub(stripped, 1, #px)) == string.lower(px) then
+                local rest = strtrim(string.sub(stripped, #px + 1))
+                if rest ~= "" then
+                    stripped = rest
+                end
+            end
+            return strsplit(" ", stripped)
+        end
         return cleanName
     end
     if UnitExists(unitOrName) then return UnitName(unitOrName) end

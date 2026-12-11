@@ -4,6 +4,8 @@ local UI = ns.UI
 local mod = {}
 UI.tabs[6] = mod
 
+local RefreshGratitudeStudio
+
 local function GetPools()
     return (ns.GratitudeConfig and ns.GratitudeConfig.pools) or {}
 end
@@ -23,6 +25,32 @@ local function SaveGratitudeSnapshot()
     end
 end
 
+local function GetDefaultPhrasePool(field)
+    local src = (ns.defaultSettings and ns.defaultSettings.gratitude and ns.defaultSettings.gratitude[field])
+        or (ns.GratitudeConfig and ns.GratitudeConfig.defaultPhrases and ns.GratitudeConfig.defaultPhrases[field])
+    if type(src) == "table" and #src > 0 then
+        local copy = {}
+        for i, v in ipairs(src) do
+            copy[i] = v
+        end
+        return copy
+    end
+    return { "nods respectfully to %name in gratitude for the %spell." }
+end
+
+local function EnsureActiveGratitudePool()
+    ns.db = ns.db or _G.PadRPDB or {}
+    ns.db.gratitude = ns.db.gratitude or {}
+    local g = ns.db.gratitude
+    local pools = GetPools()
+    local item = pools[UI.editPoolIdx or 1] or pools[1]
+    local field = (item and item.field) or "icPhrases"
+    if type(g[field]) ~= "table" then
+        g[field] = {}
+    end
+    return g[field]
+end
+
 local function GetActiveGratitudePool()
     local g = ns.db and ns.db.gratitude
     if not g then return {} end
@@ -31,10 +59,30 @@ local function GetActiveGratitudePool()
     if item and item.field and type(g[item.field]) == "table" then
         return g[item.field]
     end
-    return g.icPhrases
+    return (type(g.icPhrases) == "table") and g.icPhrases or {}
 end
 
-local function RefreshGratitudeStudio(p6)
+local function ResetActiveGratitudePool(p6)
+    ns.db = ns.db or _G.PadRPDB or {}
+    ns.db.gratitude = ns.db.gratitude or {}
+    local g = ns.db.gratitude
+    local pools = GetPools()
+    local item = pools[UI.editPoolIdx or 1] or pools[1]
+    local field = (item and item.field) or "icPhrases"
+    g[field] = GetDefaultPhrasePool(field)
+    UI.editPhraseIdx = 1
+    SaveGratitudeSnapshot()
+    if type(RefreshGratitudeStudio) == "function" then
+        RefreshGratitudeStudio(p6)
+    end
+    if type(ns.ShowStatusToast) == "function" then
+        ns:ShowStatusToast("Restored default phrases for " .. tostring((item and item.label) or field) .. ".")
+    else
+        print("|cff8ab4f8[PadRP]|r Restored default phrases for " .. tostring((item and item.label) or field) .. ".")
+    end
+end
+
+RefreshGratitudeStudio = function(p6)
     if not p6 or not ns.db or not ns.db.gratitude then return end
     local g = ns.db.gratitude
     g.mode = ns.NormalizeGratitudeMode and ns:NormalizeGratitudeMode(g.mode) or g.mode
@@ -236,6 +284,7 @@ function mod.Build(p6)
         local rowBtn = ns:CreateMaterialButton(poolDropdown, "", 424, 25, 8, -8 - (i - 1) * 27, nil, function()
             UI.editPoolIdx, UI.editPhraseIdx = i, 1
             poolDropdown:Hide()
+            SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
             ns:SetControllerFocus(p6.poolToggleBtn)
         end)
@@ -253,7 +302,7 @@ function mod.Build(p6)
     if mf then mf.poolDropdown = poolDropdown end
 
     p6.addPhraseBtn = ns:CreateMaterialButton(p6, "+ Add Phrase", 96, 26, 332, -112, "PRIMARY", function()
-        local pool = GetActiveGratitudePool()
+        local pool = EnsureActiveGratitudePool()
         table.insert(pool, "nods warmly to %name in thanks for the %spell.")
         UI.editPhraseIdx = #pool
         SaveGratitudeSnapshot()
@@ -267,13 +316,23 @@ function mod.Build(p6)
     p6.phrasePageLabel:SetJustifyH("CENTER")
     p6.nextPhraseBtn = ns:CreateMaterialButton(p6, ">", 28, 26, 558, -112, nil, function()
         local pool = GetActiveGratitudePool()
-        UI.editPhraseIdx = math.min(#pool, (UI.editPhraseIdx or 1) + 3)
+        local count = (type(pool) == "table") and #pool or 0
+        if count > 0 then
+            UI.editPhraseIdx = math.min(count, (UI.editPhraseIdx or 1) + 3)
+        else
+            UI.editPhraseIdx = 1
+        end
         RefreshGratitudeStudio(p6)
     end)
 
     local function StepPhrasePage(step)
         local pool = GetActiveGratitudePool()
-        UI.editPhraseIdx = math.max(1, math.min(#pool, (UI.editPhraseIdx or 1) + (step * 3)))
+        local count = (type(pool) == "table") and #pool or 0
+        if count > 0 then
+            UI.editPhraseIdx = math.max(1, math.min(count, (UI.editPhraseIdx or 1) + (step * 3)))
+        else
+            UI.editPhraseIdx = 1
+        end
         RefreshGratitudeStudio(p6)
     end
     UI:AttachWheelScroller(p6, StepPhrasePage)
@@ -284,7 +343,8 @@ function mod.Build(p6)
         local r = {}
         r.delBtn = ns:CreateMaterialButton(p6, "X", 32, 25, 0, 0, "CORAL", function()
             local pool = GetActiveGratitudePool()
-            if #pool > 1 and r.phraseIndex and pool[r.phraseIndex] then
+            local count = (type(pool) == "table") and #pool or 0
+            if count > 1 and r.phraseIndex and pool[r.phraseIndex] then
                 table.remove(pool, r.phraseIndex)
                 UI.editPhraseIdx = math.min(#pool, math.max(1, UI.editPhraseIdx or 1))
                 SaveGratitudeSnapshot()
@@ -309,9 +369,9 @@ function mod.Build(p6)
     end
 
     p6.phraseBox = ns:CreateMaterialEditBox(p6, "Edit Selected Phrase", "", 16, -234, 572, 30, function(txt)
-        local pool = GetActiveGratitudePool()
         local trimmed = strtrim(txt or "")
-        if trimmed ~= "" and pool then
+        if trimmed ~= "" then
+            local pool = EnsureActiveGratitudePool()
             pool[UI.editPhraseIdx or 1] = trimmed
             SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
@@ -330,34 +390,41 @@ function mod.Build(p6)
         p6.tokenBtns[idx] = ns:CreateMaterialButton(p6, tk.label, 76, 26, 16 + (idx - 1) * 80, -286, nil, function()
             local cur = p6.phraseBox:GetText() or ""
             local sep = (cur ~= "" and string.sub(cur, -1) ~= " ") and " " or ""
-            p6.phraseBox:SetCleanText(cur .. sep .. tk.token)
-            local pool = GetActiveGratitudePool()
-            if pool then
-                pool[UI.editPhraseIdx or 1] = p6.phraseBox:GetText()
-                SaveGratitudeSnapshot()
-            end
+            local updated = cur .. sep .. tk.token
+            p6.phraseBox:SetCleanText(updated)
+            local pool = EnsureActiveGratitudePool()
+            pool[UI.editPhraseIdx or 1] = updated
+            SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
         end)
     end
 
     p6.savePhraseBtn = ns:CreateMaterialButton(p6, "Save Phrase", 86, 26, 420, -286, "MINT", function()
         local txt = strtrim(p6.phraseBox:GetText() or "")
-        local pool = GetActiveGratitudePool()
-        if txt ~= "" and pool then
+        if txt ~= "" then
+            local pool = EnsureActiveGratitudePool()
             pool[UI.editPhraseIdx or 1] = txt
             if p6.phraseBox.HasFocus and p6.phraseBox:HasFocus() then
                 p6.phraseBox:ClearFocus()
             end
             SaveGratitudeSnapshot()
             RefreshGratitudeStudio(p6)
-            ns:ShowStatusToast("Saved Gratitude phrase.")
+            if type(ns.ShowStatusToast) == "function" then
+                ns:ShowStatusToast("Saved Gratitude phrase.")
+            end
         end
     end)
 
     p6.previewBtn = ns:CreateMaterialButton(p6, "Preview", 78, 26, 512, -286, "AMBER", function()
         local preview = ns:FormatTokens(p6.phraseBox:GetText(), UnitExists("target") and "target" or "player", "Mark of the Wild")
         if ns.LogNet then ns:LogNet("PREVIEW", "ff81c995", preview) end
-        ns:ShowStatusToast("Preview: " .. preview)
+        if type(ns.ShowStatusToast) == "function" then
+            ns:ShowStatusToast("Preview: " .. preview)
+        end
+    end)
+
+    p6.resetPoolBtn = ns:CreateMaterialButton(p6, "Reset Pool", 116, 24, 16, -318, nil, function()
+        ResetActiveGratitudePool(p6)
     end)
 
     local quickThankBottom = ns:CreateMaterialButton(p6, "Trigger Quick-Thank Now (Target or Last Helper)", 572, 36, 16, -356, "PRIMARY", function()

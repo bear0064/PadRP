@@ -12,6 +12,32 @@ local STANDING_STYLE_ORDER = {
     { key = "OFF",     label = "Off" },
 }
 
+local TOAST_HOLD_PRESETS = { 0.0, 1.0, 2.0, 3.0, 5.0 }
+local TOAST_FADE_PRESETS = { 0.0, 0.5, 1.0, 2.0, 3.0 }
+
+local function FormatDurationLabel(val, zeroText)
+    local num = tonumber(val) or 0
+    if num <= 0.01 then
+        return zeroText or "0s"
+    end
+    return string.format("%.1fs", num)
+end
+
+local function CycleNumericPreset(currentVal, presets)
+    local cur = tonumber(currentVal) or presets[1]
+    local closestIdx = 1
+    local bestDiff = math.huge
+    for i, v in ipairs(presets) do
+        local diff = math.abs(v - cur)
+        if diff < bestDiff then
+            bestDiff = diff
+            closestIdx = i
+        end
+    end
+    local nextIdx = (closestIdx % #presets) + 1
+    return presets[nextIdx]
+end
+
 local function GetStandingStyleLabel(styleKey)
     for _, item in ipairs(STANDING_STYLE_ORDER) do
         if item.key == styleKey then
@@ -144,7 +170,20 @@ function mod.Build(p7)
         ns:RefreshControllerUI()
     end)
 
-    p7.devModeBtn = ns:CreateMaterialButton(p7, "", 572, 30, 16, -326, nil, function()
+    p7.toastHoldBtn = ns:CreateMaterialButton(p7, "", 280, 28, 16, -322, nil, function()
+        local nextVal = CycleNumericPreset(ns.db.ui.toastHoldDuration, TOAST_HOLD_PRESETS)
+        ns.db.ui.toastHoldDuration = nextVal
+        ns:RefreshControllerUI()
+        ns:ShowStatusToast("Toast Hold Before Fade: " .. FormatDurationLabel(nextVal, "None (0s)"))
+    end)
+    p7.toastFadeBtn = ns:CreateMaterialButton(p7, "", 280, 28, 308, -322, nil, function()
+        local nextVal = CycleNumericPreset(ns.db.ui.toastFadeDuration, TOAST_FADE_PRESETS)
+        ns.db.ui.toastFadeDuration = nextVal
+        ns:RefreshControllerUI()
+        ns:ShowStatusToast("Toast Fade-Out Speed: " .. FormatDurationLabel(nextVal, "Instant (0s)"))
+    end)
+
+    p7.devModeBtn = ns:CreateMaterialButton(p7, "", 572, 28, 16, -356, nil, function()
         ns.db.ui.devMode = not ns.db.ui.devMode
         ns:RefreshControllerUI()
         ns:ShowStatusToast(ns.db.ui.devMode and "Developer Mode enabled (Dev Console unlocked)" or "Developer Mode hidden")
@@ -163,14 +202,15 @@ function mod.Layout(p7)
     }, 16, 16, 6)
 
     local pairs7 = {
-        { -50,  p7.themeBtn,   p7.focusContrastBtn },
-        { -84,  p7.minimapBtn, p7.hudBtn },
-        { -118, p7.hudRPBtn,   p7.npClassBtn },
-        { -152, p7.npTagBtn,   p7.npRPNameBtn },
-        { -186, p7.npStyleBtn, p7.npColorsBtn },
-        { -220, p7.combatBtn,  p7.soundBtn },
-        { -254, p7.partyBtn,   p7.rpNameBtn },
-        { -288, p7.chatRPBtn,  p7.afkOOCBtn },
+        { -50,  p7.themeBtn,     p7.focusContrastBtn },
+        { -84,  p7.minimapBtn,   p7.hudBtn },
+        { -118, p7.hudRPBtn,     p7.npClassBtn },
+        { -152, p7.npTagBtn,     p7.npRPNameBtn },
+        { -186, p7.npStyleBtn,   p7.npColorsBtn },
+        { -220, p7.combatBtn,    p7.soundBtn },
+        { -254, p7.partyBtn,     p7.rpNameBtn },
+        { -288, p7.chatRPBtn,    p7.afkOOCBtn },
+        { -322, p7.toastHoldBtn, p7.toastFadeBtn },
     }
     for _, row in ipairs(pairs7) do
         UI:LayoutRow(p7, row[1], {
@@ -180,7 +220,7 @@ function mod.Layout(p7)
     end
 
     if p7.devModeBtn then
-        UI:LayoutRow(p7, -326, {
+        UI:LayoutRow(p7, -356, {
             { w = p7.devModeBtn, weight = 1 },
         }, 16, 16, 12)
     end
@@ -234,6 +274,17 @@ function mod.Refresh(p7)
     p7.rpNameBtn:SetText(UI:FormatCheckbox("Thank Helper RP Name", grat.useRPNames, "ff81c995"))
     p7.chatRPBtn:SetText(UI:FormatCheckbox("Show [RP Names] in Chat", ui.chatRPNames, "ff81c995"))
     p7.afkOOCBtn:SetText(UI:FormatCheckbox("Auto-OOC When AFK", ui.autoAFKOOC, "ff81c995"))
+
+    if p7.toastHoldBtn then
+        local holdVal = (ui.toastHoldDuration ~= nil) and ui.toastHoldDuration or 0.0
+        p7.toastHoldBtn:SetText("Toast Hold: |cfffdd663" .. FormatDurationLabel(holdVal, "None (0s)") .. "|r")
+        p7.toastHoldBtn:SetTone(holdVal > 0 and "PRIMARY" or nil)
+    end
+    if p7.toastFadeBtn then
+        local fadeVal = (ui.toastFadeDuration ~= nil) and ui.toastFadeDuration or 0.5
+        p7.toastFadeBtn:SetText("Toast Fade-Out: |cff8ab4f8" .. FormatDurationLabel(fadeVal, "Instant (0s)") .. "|r")
+        p7.toastFadeBtn:SetTone(fadeVal > 0 and "PRIMARY" or nil)
+    end
 
     p7.devModeBtn:SetText(UI:FormatCheckbox("Developer Mode (Show Dev Tab)", ui.devMode, "fffdd663"))
     p7.devModeBtn:SetTone(ui.devMode and "AMBER" or nil)

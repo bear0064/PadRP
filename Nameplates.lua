@@ -9,23 +9,21 @@ local SOLID_BACKDROP = {
     insets   = { left = 1, right = 1, top = 1, bottom = 1 },
 }
 
--- 7 distinct individual standing colors
 local STANDING_COLORS_7 = {
-    Ally         = { 0.00, 0.92, 0.95, 1.00 }, -- Bright Cyan
-    Friendly     = { 0.22, 0.96, 0.45, 1.00 }, -- Spring Mint
-    Neutral      = { 0.38, 0.65, 1.00, 1.00 }, -- Cornflower Blue
-    Acquaintance = { 0.72, 0.52, 1.00, 1.00 }, -- Violet
-    Marked       = { 1.00, 0.82, 0.10, 1.00 }, -- Bright Gold
-    Unfriendly   = { 1.00, 0.46, 0.08, 1.00 }, -- Vivid Orange
-    Rival        = { 0.98, 0.14, 0.36, 1.00 }, -- Ruby Crimson
+    Ally         = { 0.00, 0.92, 0.95, 1.00 },
+    Friendly     = { 0.22, 0.96, 0.45, 1.00 },
+    Neutral      = { 0.38, 0.65, 1.00, 1.00 },
+    Acquaintance = { 0.72, 0.52, 1.00, 1.00 },
+    Marked       = { 1.00, 0.82, 0.10, 1.00 },
+    Unfriendly   = { 1.00, 0.46, 0.08, 1.00 },
+    Rival        = { 0.98, 0.14, 0.36, 1.00 },
 }
 
--- 4 distinct grouped bucket colors (visually distinct from individual shades)
 local BUCKET_COLORS_4 = {
-    POSITIVE = { 0.10, 0.82, 0.35, 1.00 }, -- Deep Emerald (Ally, Friendly)
-    NEUTRAL  = { 0.25, 0.78, 0.98, 1.00 }, -- Ice Sky Blue (Neutral, Acquaintance)
-    MARKED   = { 0.98, 0.68, 0.12, 1.00 }, -- Warm Amber (Marked, custom)
-    HOSTILE  = { 0.92, 0.18, 0.18, 1.00 }, -- Alert Red (Unfriendly, Rival)
+    POSITIVE = { 0.10, 0.82, 0.35, 1.00 },
+    NEUTRAL  = { 0.25, 0.78, 0.98, 1.00 },
+    MARKED   = { 0.98, 0.68, 0.12, 1.00 },
+    HOSTILE  = { 0.92, 0.18, 0.18, 1.00 },
 }
 
 local WALKUP_PIP = {
@@ -34,12 +32,31 @@ local WALKUP_PIP = {
     CLOSED  = " |cfff28b82x|r",
 }
 
+local function IsSafeVal(v)
+    if v == nil then return false end
+    if type(issecretvalue) == "function" and issecretvalue(v) then
+        return false
+    end
+    return true
+end
+
+local function SafeUnitBool(fn, ...)
+    for i = 1, select("#", ...) do
+        if not IsSafeVal(select(i, ...)) then
+            return false
+        end
+    end
+    local ok, res = pcall(fn, ...)
+    return ok and IsSafeVal(res) and (res == true) or false
+end
+
 local function StripColorCodes(text)
-    if type(text) ~= "string" then return "" end
+    if not IsSafeVal(text) or type(text) ~= "string" then return "" end
     return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
 local function NormalizeKey(k)
+    if not IsSafeVal(k) then return "" end
     return string.lower(strtrim(tostring(k or "")))
 end
 
@@ -88,10 +105,12 @@ local function GetStandingBucket(standingName)
         return "HOSTILE"
     end
     if ns.GetStandingTone then
-        local tone = ns:GetStandingTone(standingName)
-        if tone == "MINT" then return "POSITIVE"
-        elseif tone == "PRIMARY" then return "NEUTRAL"
-        elseif tone == "CORAL" then return "HOSTILE"
+        local ok, tone = pcall(ns.GetStandingTone, ns, standingName)
+        if ok then
+            if tone == "MINT" then return "POSITIVE"
+            elseif tone == "PRIMARY" then return "NEUTRAL"
+            elseif tone == "CORAL" then return "HOSTILE"
+            end
         end
     end
     return "MARKED"
@@ -119,10 +138,12 @@ local function GetStandingColor(standingName)
     end
 
     if ns.GetStandingTone then
-        local tone = ns:GetStandingTone(standingName)
-        if tone == "MINT" then return STANDING_COLORS_7.Friendly
-        elseif tone == "PRIMARY" then return STANDING_COLORS_7.Neutral
-        elseif tone == "CORAL" then return STANDING_COLORS_7.Rival
+        local ok, tone = pcall(ns.GetStandingTone, ns, standingName)
+        if ok then
+            if tone == "MINT" then return STANDING_COLORS_7.Friendly
+            elseif tone == "PRIMARY" then return STANDING_COLORS_7.Neutral
+            elseif tone == "CORAL" then return STANDING_COLORS_7.Rival
+            end
         end
     end
     return STANDING_COLORS_7.Marked
@@ -132,21 +153,21 @@ local function ResolveStanding(key, unit)
     local notes = ns.db and ns.db.notes
     if type(notes) ~= "table" then return nil end
 
-    if key and type(notes[key]) == "table" and notes[key].standing and notes[key].standing ~= "None" then
+    if IsSafeVal(key) and key ~= "" and type(notes[key]) == "table" and notes[key].standing and notes[key].standing ~= "None" then
         return notes[key].standing
     end
 
     local targets = {}
-    if key and key ~= "" then
+    if IsSafeVal(key) and key ~= "" then
         targets[NormalizeKey(key)] = true
         local shortK = strsplit("-", NormalizeKey(key))
         if shortK and shortK ~= "" then targets[shortK] = true end
     end
-    if unit and UnitExists(unit) then
-        local uName, uRealm = UnitName(unit)
-        if uName and uName ~= "" then
+    if SafeUnitBool(UnitExists, unit) then
+        local okN, uName, uRealm = pcall(UnitName, unit)
+        if okN and IsSafeVal(uName) and uName ~= "" then
             targets[NormalizeKey(uName)] = true
-            if uRealm and uRealm ~= "" then
+            if IsSafeVal(uRealm) and uRealm ~= "" then
                 targets[NormalizeKey(uName .. "-" .. uRealm)] = true
             end
         end
@@ -280,7 +301,8 @@ local function RestoreNameplateDefault(nameplate, unit)
 
     local nameFS = GetNameFontString(nameplate)
     if nameFS and state.styled then
-        local rawName = (unit and UnitExists(unit) and UnitName(unit)) or state.origText
+        local okN, rawUnitName = pcall(UnitName, unit)
+        local rawName = (SafeUnitBool(UnitExists, unit) and okN and IsSafeVal(rawUnitName) and rawUnitName ~= "" and rawUnitName) or state.origText
         if rawName and rawName ~= "" then
             nameFS:SetText(rawName)
         end
@@ -294,7 +316,8 @@ local function RestoreNameplateDefault(nameplate, unit)
 end
 
 local function StyleFriendlyNameplateInternal(unit)
-    if not unit or not C_NamePlate or not C_NamePlate.GetNamePlateForUnit then return end
+    if not IsSafeVal(unit) or type(unit) ~= "string" then return end
+    if not C_NamePlate or not C_NamePlate.GetNamePlateForUnit then return end
     if not string.find(unit, "^nameplate%d+$") then return end
 
     local nameplate = C_NamePlate.GetNamePlateForUnit(unit)
@@ -304,7 +327,10 @@ local function StyleFriendlyNameplateInternal(unit)
         nameplate.padRPBadge:Hide()
     end
 
-    if not UnitExists(unit) or not UnitIsPlayer(unit) or not UnitIsFriend("player", unit) or UnitIsUnit(unit, "player") then
+    if not SafeUnitBool(UnitExists, unit)
+        or not SafeUnitBool(UnitIsPlayer, unit)
+        or not SafeUnitBool(UnitIsFriend, "player", unit)
+        or SafeUnitBool(UnitIsUnit, unit, "player") then
         RestoreNameplateDefault(nameplate, unit)
         return
     end
@@ -318,24 +344,32 @@ local function StyleFriendlyNameplateInternal(unit)
     local nameFS = GetNameFontString(nameplate)
     local healthBar = GetHealthBarFrame(nameplate)
 
+    local okN, rawUnitName = pcall(UnitName, unit)
+    local safeUnitName = (okN and IsSafeVal(rawUnitName) and rawUnitName ~= "") and rawUnitName or nil
+
     local state = plateState[nameplate]
     if not state then
         local r, g, b = 1, 1, 1
-        if nameFS then r, g, b = nameFS:GetTextColor() end
+        if nameFS then
+            local okC, cr, cg, cb = pcall(nameFS.GetTextColor, nameFS)
+            if okC and cr then r, g, b = cr, cg, cb end
+        end
+        local okT, fsText = pcall(function() return nameFS and nameFS:GetText() end)
+        local safeFSText = (okT and IsSafeVal(fsText)) and fsText or ""
         state = {
-            origText = UnitName(unit) or (nameFS and nameFS:GetText()) or "",
+            origText = safeUnitName or safeFSText or "",
             origR = r or 1,
             origG = g or 1,
             origB = b or 1,
             styled = false,
         }
         plateState[nameplate] = state
-    else
-        state.origText = UnitName(unit) or state.origText
+    elseif safeUnitName then
+        state.origText = safeUnitName
     end
 
     local _, classFile = UnitClass(unit)
-    local classColor = (classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile])
+    local classColor = (IsSafeVal(classFile) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile])
         or { r = 0.54, g = 0.71, b = 0.97, colorStr = "ff8ab4f8" }
     local classHex = classColor.colorStr or RGBToHex(classColor.r, classColor.g, classColor.b)
 
@@ -355,11 +389,11 @@ local function StyleFriendlyNameplateInternal(unit)
     local standing = (standingStyle ~= "OFF") and ResolveStanding(key, unit) or nil
     local standingColor = GetStandingColor(standing)
 
-    local plainDisplayName = UnitName(unit) or state.origText
+    local plainDisplayName = safeUnitName or state.origText
     if nameFS then
         local useRPName = (not ui or ui.nameplateRPNames ~= false)
-        local useClassColor = (not ui or ui.nameplateClassColors ~= false)
-        plainDisplayName = (useRPName and hasProfile) and cleanRPName or (UnitName(unit) or state.origText)
+        local useClassColor = (ui and ui.nameplateClassColors == true)
+        plainDisplayName = (useRPName and hasProfile) and cleanRPName or (safeUnitName or state.origText)
         local nameHex = "ffffffff"
 
         if useClassColor then
@@ -495,9 +529,11 @@ end
 
 function ns:RefreshAllNameplates()
     if not C_NamePlate or not C_NamePlate.GetNamePlates then return end
-    for _, nameplate in ipairs(C_NamePlate.GetNamePlates()) do
-        local unit = nameplate.namePlateUnitToken or (nameplate.UnitFrame and nameplate.UnitFrame.unit)
-        if unit then
+    local ok, plates = pcall(C_NamePlate.GetNamePlates)
+    if not ok or type(plates) ~= "table" then return end
+    for _, nameplate in ipairs(plates) do
+        local unit = nameplate and (nameplate.namePlateUnitToken or (nameplate.UnitFrame and nameplate.UnitFrame.unit))
+        if IsSafeVal(unit) and type(unit) == "string" then
             ns:StyleFriendlyNameplate(unit)
         end
     end
@@ -520,10 +556,10 @@ function ns:InitNameplates()
     npFrame:SetScript("OnEvent", function(_, event, unit)
         if event == "NAME_PLATE_UNIT_ADDED" or event == "UNIT_NAME_UPDATE" then
             ns:StyleFriendlyNameplate(unit)
-        elseif event == "NAME_PLATE_UNIT_REMOVED" and unit and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
-            local np = C_NamePlate.GetNamePlateForUnit(unit)
-            if np then
-                RestoreNameplateDefault(np, unit)
+        elseif event == "NAME_PLATE_UNIT_REMOVED" and IsSafeVal(unit) and type(unit) == "string" and C_NamePlate and C_NamePlate.GetNamePlateForUnit then
+            local ok, np = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+            if ok and np then
+                pcall(RestoreNameplateDefault, np, unit)
             end
         elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
             ns:RefreshAllNameplates()
@@ -534,7 +570,7 @@ function ns:InitNameplates()
         hooksecurefunc("CompactUnitFrame_UpdateName", function(frame)
             if not frame or (frame.IsForbidden and frame:IsForbidden()) then return end
             local unit = frame.unit or frame.displayedUnit
-            if unit and string.find(unit, "^nameplate%d+$") then
+            if IsSafeVal(unit) and type(unit) == "string" and string.find(unit, "^nameplate%d+$") then
                 ns:StyleFriendlyNameplate(unit)
             end
         end)

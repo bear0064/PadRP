@@ -37,6 +37,12 @@ local function SafeUnitBool(fn, ...)
     return ok and IsSafeVal(res) and (res == true) or false
 end
 
+local function SafeCall(fn, ...)
+    if type(fn) ~= "function" then return false end
+    local ok = pcall(fn, ...)
+    return ok
+end
+
 local function SanitizeWirePreview(raw)
     if not IsSafeVal(raw) then return "<secret>" end
     local slice = string.sub(tostring(raw or ""), 1, 64)
@@ -132,7 +138,7 @@ function ns:LogNet(tag, colorHex, msg)
         table.remove(ns.netLogs, 1)
     end
     if _G.PadRP_NetInspector and _G.PadRP_NetInspector:IsShown() and ns.RefreshNetInspector then
-        ns:RefreshNetInspector(line)
+        SafeCall(ns.RefreshNetInspector, ns, line)
     end
     if ns.mspEchoChat then
         print("|cff8ab4f8[PadRP]|r " .. line)
@@ -151,15 +157,15 @@ function ns:IsScanPending(key)
 end
 
 local function RefreshAllProfileViews()
-    if ns.RefreshAllNameplates then ns:RefreshAllNameplates() end
-    if ns.RefreshTargetHUD then ns:RefreshTargetHUD() end
-    if ns.RefreshDossierWindow then ns:RefreshDossierWindow() end
+    if ns.RefreshAllNameplates then SafeCall(ns.RefreshAllNameplates, ns) end
+    if ns.RefreshTargetHUD then SafeCall(ns.RefreshTargetHUD, ns) end
+    if ns.RefreshDossierWindow then SafeCall(ns.RefreshDossierWindow, ns) end
     if ns.mainFrame and ns.mainFrame:IsShown() and ns.RefreshControllerUI then
-        ns:RefreshControllerUI()
+        SafeCall(ns.RefreshControllerUI, ns)
     elseif _G.PadRP_NetInspector and _G.PadRP_NetInspector:IsShown() and ns.RefreshNetInspector then
-        ns:RefreshNetInspector()
+        SafeCall(ns.RefreshNetInspector, ns)
     end
-    if ns.RefreshUnitTooltipNow then ns:RefreshUnitTooltipNow() end
+    if ns.RefreshUnitTooltipNow then SafeCall(ns.RefreshUnitTooltipNow, ns) end
 end
 
 local function FlushDirtyReceivers()
@@ -171,7 +177,10 @@ local function FlushDirtyReceivers()
         dirtyReceivers[senderUnitID] = nil
         local pulled, shortKey = nil, nil
         if ns.PullFromLibMSPChar then
-            pulled, shortKey = ns:PullFromLibMSPChar(senderUnitID)
+            local okP, dP, kP = pcall(ns.PullFromLibMSPChar, ns, senderUnitID)
+            if okP then
+                pulled, shortKey = dP, kP
+            end
         end
         if pulled and shortKey then
             anyUpdated = true
@@ -256,8 +265,8 @@ function ns:RequestUnitMSP(unitOrName, includeFullBio, forceBypassThrottle, isPa
         C_Timer.After(4.1, function()
             if pendingScans[shortKey] then
                 pendingScans[shortKey] = nil
-                if ns.RefreshTargetHUD then ns:RefreshTargetHUD() end
-                if ns.RefreshDossierWindow then ns:RefreshDossierWindow() end
+                if ns.RefreshTargetHUD then SafeCall(ns.RefreshTargetHUD, ns) end
+                if ns.RefreshDossierWindow then SafeCall(ns.RefreshDossierWindow, ns) end
             end
         end)
     end
@@ -295,7 +304,7 @@ local function DrainPassiveQueue()
     local item = table.remove(passiveQueue, 1)
     if item then
         passiveQueuedSet[item.key] = nil
-        ns:RequestUnitMSP(item.target, false, item.force, true)
+        SafeCall(ns.RequestUnitMSP, ns, item.target, false, item.force, true)
     end
 
     if #passiveQueue > 0 and C_Timer and C_Timer.After then
@@ -347,14 +356,16 @@ end
 function ns:BackgroundSweepNearby(forceAll)
     if InCombatLockdown and InCombatLockdown() then return 0 end
     local units = { "target", "mouseover" }
-    for i = 1, 4 do table.insert(units, "party" .. i) end
-    for i = 1, 40 do table.insert(units, "raid" .. i) end
+    if IsInGroup and IsInGroup() then
+        for i = 1, 4 do table.insert(units, "party" .. i) end
+        for i = 1, 40 do table.insert(units, "raid" .. i) end
+    end
 
     if C_NamePlate and C_NamePlate.GetNamePlates then
-        local plates = C_NamePlate.GetNamePlates()
-        if type(plates) == "table" then
+        local okP, plates = pcall(C_NamePlate.GetNamePlates)
+        if okP and type(plates) == "table" then
             for _, plate in ipairs(plates) do
-                local unitToken = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+                local unitToken = plate and (plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit))
                 if SafeUnitBool(UnitExists, unitToken) then
                     table.insert(units, unitToken)
                 end
@@ -386,14 +397,19 @@ end
 function ns:ScanNearbyPlayers()
     local harvested, totalCached = 0, 0
     if ns.ImportAllKnownFromTRP3AndMSP then
-        harvested, totalCached = ns:ImportAllKnownFromTRP3AndMSP()
+        local okI, h, tc = pcall(ns.ImportAllKnownFromTRP3AndMSP, ns)
+        if okI then
+            harvested, totalCached = h or 0, tc or 0
+        end
     end
-    local count = ns:BackgroundSweepNearby(true)
+    local count = 0
+    local okS, c = pcall(ns.BackgroundSweepNearby, ns, true)
+    if okS then count = c or 0 end
     ns:LogNet("RADAR", "ff81c995", string.format("Synced %d profile(s) (%d total cached); queued %d nearby/nameplate player(s).", harvested or 0, totalCached or 0, count))
     if C_Timer and C_Timer.After then
         C_Timer.After(2.0, function()
             if ns.ImportAllKnownFromTRP3AndMSP then
-                ns:ImportAllKnownFromTRP3AndMSP()
+                SafeCall(ns.ImportAllKnownFromTRP3AndMSP, ns)
             end
             RefreshAllProfileViews()
         end)
@@ -420,13 +436,13 @@ function ns:RunMSPSelfTest()
     )
 
     if hasMSP then
-        if ns.SyncMSP then ns:SyncMSP() end
+        if ns.SyncMSP then SafeCall(ns.SyncMSP, ns) end
         ns:RequestUnitMSP("player", true, true)
     else
         print("|cfff28b82[PadRP]|r LibMSP is missing! Copy ChatThrottleLib, Chomp, and LibMSP into Interface\\AddOns\\PadRP\\Libs\\ and /reload.")
     end
     if ns.mainFrame and ns.mainFrame:IsShown() and ns.RefreshControllerUI then
-        ns:RefreshControllerUI()
+        SafeCall(ns.RefreshControllerUI, ns)
     end
 end
 
@@ -443,11 +459,11 @@ function ns:InitMSPProtocol()
         if type(_G.msp.callback) == "table" and type(_G.msp.callback.received) == "table" then
             table.insert(_G.msp.callback.received, OnLibMSPReceived)
         end
-        if ns.SyncMSP then ns:SyncMSP() end
+        if ns.SyncMSP then SafeCall(ns.SyncMSP, ns) end
         local totalCached = 0
         if ns.ImportAllKnownFromTRP3AndMSP then
-            local _, tc = ns:ImportAllKnownFromTRP3AndMSP()
-            totalCached = tc or 0
+            local okI, _, tc = pcall(ns.ImportAllKnownFromTRP3AndMSP, ns)
+            if okI then totalCached = tc or 0 end
         end
         ns:LogNet("INIT", "ff81c995", string.format("Native LibMSP + Chomp ready (Chomp=%s, Cached=%d).", hasChomp and "YES" or "NO", totalCached))
     else
@@ -456,18 +472,23 @@ function ns:InitMSPProtocol()
     end
 
     local commFrame = CreateFrame("Frame")
-    commFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    commFrame:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-    commFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
-    commFrame:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
-    commFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
-    commFrame:RegisterEvent("CHAT_MSG_SAY")
-    commFrame:RegisterEvent("CHAT_MSG_EMOTE")
-    commFrame:RegisterEvent("CHAT_MSG_TEXT_EMOTE")
-    commFrame:RegisterEvent("CHAT_MSG_YELL")
-    commFrame:RegisterEvent("CHAT_MSG_WHISPER")
-    commFrame:RegisterEvent("CHAT_MSG_ADDON")
-    commFrame:RegisterEvent("CHAT_MSG_ADDON_LOGGED")
+    local commEvents = {
+        "PLAYER_ENTERING_WORLD",
+        "NAME_PLATE_UNIT_ADDED",
+        "PLAYER_TARGET_CHANGED",
+        "UPDATE_MOUSEOVER_UNIT",
+        "GROUP_ROSTER_UPDATE",
+        "CHAT_MSG_SAY",
+        "CHAT_MSG_EMOTE",
+        "CHAT_MSG_TEXT_EMOTE",
+        "CHAT_MSG_YELL",
+        "CHAT_MSG_WHISPER",
+        "CHAT_MSG_ADDON",
+        "CHAT_MSG_ADDON_LOGGED",
+    }
+    for _, ev in ipairs(commEvents) do
+        pcall(commFrame.RegisterEvent, commFrame, ev)
+    end
 
     commFrame:SetScript("OnEvent", function(_, event, arg1, arg2, _, arg4)
         if event == "CHAT_MSG_ADDON" or event == "CHAT_MSG_ADDON_LOGGED" then
@@ -479,7 +500,7 @@ function ns:InitMSPProtocol()
         elseif event == "PLAYER_ENTERING_WORLD" then
             if C_Timer and C_Timer.After then
                 C_Timer.After(2.5, function()
-                    ns:BackgroundSweepNearby(false)
+                    SafeCall(ns.BackgroundSweepNearby, ns, false)
                 end)
             end
         elseif event == "NAME_PLATE_UNIT_ADDED" then
@@ -494,26 +515,26 @@ function ns:InitMSPProtocol()
             if SafeUnitBool(UnitExists, "target")
                 and SafeUnitBool(UnitIsPlayer, "target")
                 and not SafeUnitBool(UnitIsUnit, "target", "player") then
-                ns:RequestUnitMSP("target", true, false)
+                SafeCall(ns.RequestUnitMSP, ns, "target", true, false)
             end
-            if ns.RefreshTargetHUD then ns:RefreshTargetHUD() end
-            if ns.RefreshDossierWindow then ns:RefreshDossierWindow() end
+            if ns.RefreshTargetHUD then SafeCall(ns.RefreshTargetHUD, ns) end
+            if ns.RefreshDossierWindow then SafeCall(ns.RefreshDossierWindow, ns) end
         elseif event == "UPDATE_MOUSEOVER_UNIT" then
             if not (InCombatLockdown and InCombatLockdown())
                 and SafeUnitBool(UnitExists, "mouseover")
                 and SafeUnitBool(UnitIsPlayer, "mouseover")
                 and SafeUnitBool(UnitIsFriend, "player", "mouseover")
                 and not SafeUnitBool(UnitIsUnit, "mouseover", "player") then
-                ns:RequestUnitMSP("mouseover", false, false, true)
+                SafeCall(ns.RequestUnitMSP, ns, "mouseover", false, false, true)
             end
         elseif event == "GROUP_ROSTER_UPDATE" then
-            FlushStaleUnitTokensFromQueue()
+            pcall(FlushStaleUnitTokensFromQueue)
             if IsInGroup and IsInGroup() then
-                ns:BackgroundSweepNearby(false)
+                SafeCall(ns.BackgroundSweepNearby, ns, false)
             end
         elseif event == "CHAT_MSG_WHISPER" then
             if IsSafeVal(arg2) and type(arg2) == "string" and arg2 ~= "" and not (InCombatLockdown and InCombatLockdown()) then
-                ns:RequestUnitMSP(arg2, true, false, true)
+                SafeCall(ns.RequestUnitMSP, ns, arg2, true, false, true)
             end
         elseif event == "CHAT_MSG_SAY" or event == "CHAT_MSG_EMOTE" or event == "CHAT_MSG_TEXT_EMOTE" or event == "CHAT_MSG_YELL" then
             if IsSafeVal(arg2) and type(arg2) == "string" and arg2 ~= "" and not (InCombatLockdown and InCombatLockdown()) then

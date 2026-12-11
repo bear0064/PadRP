@@ -7,7 +7,8 @@ local fallbackMinimapBtn
 local hudDismissedKey = nil
 local lastActiveHUDKey = nil
 
-local TOOLTIP_FADE_DURATION = 0.45
+local DEFAULT_TOAST_HOLD_DURATION = 0.0
+local DEFAULT_TOAST_FADE_DURATION = 0.5
 local HUD_POLL_INTERVAL = 0.15
 
 local tooltipState = setmetatable({}, { __mode = "k" })
@@ -38,8 +39,22 @@ function ns:EnsureUIDefaults()
     ns.db.ui = ns.db.ui or {}
     local ui = ns.db.ui
     if ui.showTargetHUD == nil then ui.showTargetHUD = true end
+    if ui.toastHoldDuration == nil then ui.toastHoldDuration = DEFAULT_TOAST_HOLD_DURATION end
+    if ui.toastFadeDuration == nil then ui.toastFadeDuration = DEFAULT_TOAST_FADE_DURATION end
     if ui.nameplateStatusTags == nil then ui.nameplateStatusTags = true end
     if ui.nameplateStandingCircle == nil then ui.nameplateStandingCircle = true end
+end
+
+local function GetToastHoldDuration()
+    local val = ns.db and ns.db.ui and tonumber(ns.db.ui.toastHoldDuration)
+    if val == nil then return DEFAULT_TOAST_HOLD_DURATION end
+    return math.max(0, math.min(10.0, val))
+end
+
+local function GetToastFadeDuration()
+    local val = ns.db and ns.db.ui and tonumber(ns.db.ui.toastFadeDuration)
+    if val == nil then return DEFAULT_TOAST_FADE_DURATION end
+    return math.max(0, math.min(5.0, val))
 end
 
 local function IsToastEnabled(ui)
@@ -392,39 +407,69 @@ end
 
 local function CancelHUDFadeOut()
     if not hudFrame then return end
+    hudFrame._holdRemaining = 0
     hudFrame._isFadingOut = false
     hudFrame._fadeRemaining = 0
     hudFrame:SetAlpha(1)
 end
 
-local function StartHUDFadeOut(duration)
+local function StartHUDFadeOut(duration, skipHold)
     if not hudFrame then return end
     if not hudFrame:IsShown() then
+        hudFrame._holdRemaining = 0
         hudFrame._isFadingOut = false
         hudFrame._fadeRemaining = 0
         hudFrame:SetAlpha(1)
         return
     end
-    if hudFrame._isFadingOut then
-        return
+
+    local fadeLen = (duration ~= nil) and tonumber(duration) or GetToastFadeDuration()
+    if fadeLen == nil then fadeLen = DEFAULT_TOAST_FADE_DURATION end
+
+    if not skipHold then
+        if hudFrame._isFadingOut or (hudFrame._holdRemaining and hudFrame._holdRemaining > 0) then
+            return
+        end
+        local holdLen = GetToastHoldDuration()
+        if holdLen > 0 then
+            hudFrame._holdRemaining = holdLen
+            hudFrame._pendingFadeDuration = fadeLen
+            return
+        end
+    else
+        hudFrame._holdRemaining = 0
+        if hudFrame._isFadingOut then
+            return
+        end
     end
-    local fadeLen = tonumber(duration) or TOOLTIP_FADE_DURATION
+
     if fadeLen <= 0 then
+        hudFrame._holdRemaining = 0
         hudFrame._isFadingOut = false
         hudFrame._fadeRemaining = 0
         hudFrame:SetAlpha(1)
         hudFrame:Hide()
         return
     end
+
     hudFrame._isFadingOut = true
     hudFrame._fadeDuration = fadeLen
     hudFrame._fadeRemaining = math.max(0.05, fadeLen * (hudFrame:GetAlpha() or 1))
 end
 
 local function UpdateHUDFrame(self, elapsed)
+    if self._holdRemaining and self._holdRemaining > 0 then
+        self._holdRemaining = self._holdRemaining - (elapsed or 0)
+        if self._holdRemaining <= 0 then
+            self._holdRemaining = 0
+            StartHUDFadeOut(self._pendingFadeDuration, true)
+        end
+        return
+    end
+
     if self._isFadingOut then
         local rem = (self._fadeRemaining or 0) - (elapsed or 0)
-        local dur = self._fadeDuration or TOOLTIP_FADE_DURATION
+        local dur = self._fadeDuration or GetToastFadeDuration()
         if rem <= 0 or dur <= 0 then
             self._isFadingOut = false
             self._fadeRemaining = 0
@@ -446,7 +491,7 @@ local function UpdateHUDFrame(self, elapsed)
     if not activeUnit then
         lastActiveHUDKey = nil
         hudDismissedKey = nil
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
+        StartHUDFadeOut(GetToastFadeDuration(), false)
         if ns.currentFocus == self and ns.SetControllerFocus then
             ns:SetControllerFocus(nil)
         end
@@ -470,7 +515,7 @@ end
 function ns:DismissTargetHUDFocus()
     if hudFrame then
         hudDismissedKey = hudFrame.inspectedKey or "__ACTIVE__"
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
     end
     if ns.SetControllerFocus then
         ns:SetControllerFocus(nil)
@@ -862,7 +907,7 @@ function ns:ResetMinimapButton()
     if ns.RefreshControllerUI then ns:RefreshControllerUI() end
 end
 
-local function SyncHUDFocusState(shouldShow, activeKey)
+local function SyncHUDFocusState(shouldShow, activeKey, skipHold)
     if not hudFrame then return end
     local modalOpen = (ns.mainFrame and ns.mainFrame:IsShown()) or (ns.dossierFrame and ns.dossierFrame:IsShown())
     local curKey = activeKey or "__ACTIVE__"
@@ -871,7 +916,7 @@ local function SyncHUDFocusState(shouldShow, activeKey)
     end
 
     if shouldShow and hudDismissedKey == curKey then
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
         if ns.currentFocus == hudFrame and ns.SetControllerFocus then
             ns:SetControllerFocus(nil)
         end
@@ -899,10 +944,10 @@ local function SyncHUDFocusState(shouldShow, activeKey)
             ns:UpdateControllerBindings()
         end
         if not shouldShow then
-            StartHUDFadeOut(TOOLTIP_FADE_DURATION)
+            StartHUDFadeOut(GetToastFadeDuration(), skipHold)
         end
     elseif not shouldShow then
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
+        StartHUDFadeOut(GetToastFadeDuration(), skipHold)
     end
 end
 
@@ -924,14 +969,14 @@ function ns:RefreshTargetHUD()
     ns:EnsureUIDefaults()
     if not ns.db or not IsToastEnabled(ns.db.ui) then
         lastActiveHUDKey = nil
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
-        SyncHUDFocusState(false)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
+        SyncHUDFocusState(false, nil, true)
         return
     end
     if ns.db.ui.hideInCombat and InCombatLockdown() then
         lastActiveHUDKey = nil
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
-        SyncHUDFocusState(false)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
+        SyncHUDFocusState(false, nil, true)
         return
     end
 
@@ -939,8 +984,8 @@ function ns:RefreshTargetHUD()
     if not activeUnit then
         hudDismissedKey = nil
         lastActiveHUDKey = nil
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
-        SyncHUDFocusState(false)
+        StartHUDFadeOut(GetToastFadeDuration(), false)
+        SyncHUDFocusState(false, nil, false)
         return
     end
 
@@ -953,14 +998,14 @@ function ns:RefreshTargetHUD()
     end
 
     if ns.db.ui.hudOnlyRP and (not data or not data.NA) then
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
-        SyncHUDFocusState(false, resolvedKey)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
+        SyncHUDFocusState(false, resolvedKey, true)
         return
     end
 
     if hudDismissedKey and hudDismissedKey == resolvedKey then
-        StartHUDFadeOut(TOOLTIP_FADE_DURATION)
-        SyncHUDFocusState(false, resolvedKey)
+        StartHUDFadeOut(GetToastFadeDuration(), true)
+        SyncHUDFocusState(false, resolvedKey, true)
         return
     end
 

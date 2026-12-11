@@ -15,7 +15,7 @@ ns.GratitudeConfig = {
     defaultMode = "DEFAULT_NO_WHISPER",
     modes = { "DEFAULT_NO_WHISPER", "DO_EMOTE", "MANUAL", "OFF" },
     modeLabels = {
-        DEFAULT_NO_WHISPER = "Smart Auto (/e Pool: Instance & Manual, /thank: Outdoors)",
+        DEFAULT_NO_WHISPER = "Smart Auto (/thank Auto, Custom /e Pool on Quick-Thank)",
         DO_EMOTE           = "Blizzard Voice Emote (/thank Only)",
         MANUAL             = "Manual Only (Custom /e Pool via Quick-Thank Bind)",
         OFF                = "Disabled (Off)",
@@ -31,6 +31,12 @@ ns.GratitudeConfig = {
 
 local MODES = ns.GratitudeConfig.modes
 local MODE_LABELS = ns.GratitudeConfig.modeLabels
+
+local function DebugLog(...)
+    if _G.PadRP_GratDebug then
+        print("|cfffdd663[PadRP Grat]|r", ...)
+    end
+end
 
 local function IsSafeValue(v)
     if v == nil then return false end
@@ -151,7 +157,9 @@ end
 local function ResolveLiveUnitToken(cleanTarget)
     if not cleanTarget or cleanTarget == "" then return nil end
     if UnitTokenMatchesName("target", cleanTarget) then return "target" end
+    if UnitTokenMatchesName("softfriend", cleanTarget) then return "softfriend" end
     if UnitTokenMatchesName("mouseover", cleanTarget) then return "mouseover" end
+    if UnitTokenMatchesName("focus", cleanTarget) then return "focus" end
 
     for i = 1, 4 do
         local u = "party" .. i
@@ -254,6 +262,7 @@ local function SafeExecuteProtected(fn, ...)
     local ok = pcall(fn, ...)
     checkingActionBlock = false
     if not ok or wasActionBlocked then
+        DebugLog("Protected call blocked/failed. ok=", tostring(ok), "blocked=", tostring(wasActionBlocked))
         return false
     end
     return true
@@ -272,42 +281,25 @@ function ns:PerformThank(targetRawName, spellLabel, isManualHardwarePress, categ
         return false
     end
 
-    local inInstance = IsInInstance and select(1, IsInInstance())
     local unitToken = ResolveLiveUnitToken(cleanTarget)
+    local emoteTarget = unitToken or cleanTarget
     local sentOk = false
 
-    if mode == "DO_EMOTE" then
-        -- Blizzard Voice Emote Only: always use /thank (auto and manual)
-        if unitToken then
-            sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
-        else
-            sentOk = SafeExecuteProtected(DoEmote, "THANK")
-        end
-    elseif isManualHardwarePress or inInstance then
-        -- Custom /e phrase pool on manual hardware press or inside instances
+    -- Custom /e pool messages require a hardware keypress on modern clients; automatic timers always use DoEmote("THANK")
+    if (mode == "DEFAULT_NO_WHISPER" or mode == "MANUAL") and isManualHardwarePress then
         local template = PickRandomPhrase(category or "STANDARD")
         local formatted = (ns.FormatTokens and ns:FormatTokens(template, cleanTarget, spellLabel or "aid"))
             or string.format("thanks %s for the %s.", cleanTarget, spellLabel or "aid")
         sentOk = SafeExecuteProtected(SendChatMessage, formatted, "EMOTE")
         if not sentOk then
-            if unitToken then
-                sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
-            else
-                sentOk = SafeExecuteProtected(DoEmote, "THANK")
-            end
+            sentOk = SafeExecuteProtected(DoEmote, "THANK", emoteTarget)
         end
     else
-        -- Smart Auto outdoors: Blizzard /thank (open-world /e is hardware-gated by WoW)
-        if unitToken then
-            sentOk = SafeExecuteProtected(DoEmote, "THANK", unitToken)
-        else
-            sentOk = SafeExecuteProtected(DoEmote, "THANK")
-        end
+        sentOk = SafeExecuteProtected(DoEmote, "THANK", emoteTarget)
     end
 
-    if sentOk then
-        local displayName = (ns.GetUnitRPName and ns:GetUnitRPName(cleanTarget, true)) or cleanTarget
-        print(string.format("|cff81c995[PadRP]|r Thanked |cfffdd663%s|r (%s).", displayName, spellLabel or "aid"))
+    if not sentOk then
+        DebugLog("PerformThank failed for", cleanTarget, "mode=", mode, "targetArg=", tostring(emoteTarget))
     end
     return sentOk
 end
@@ -317,7 +309,6 @@ function ns:QuickThankAction()
     if mode == "OFF" then return end
 
     local now = GetTime()
-    -- Prioritize a recent helper within 20s even if another RP partner is targeted
     if ns.lastHelper and (now - ns.lastHelper.time) < 20 then
         ns:PerformThank(ns.lastHelper.name, ns.lastHelper.spellName, true, ns.lastHelper.category)
         return
@@ -338,12 +329,19 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
     if not g then return end
     local mode = NormalizeGratitudeMode(g.mode)
     g.mode = mode
-    if mode == "OFF" then return end
+    if mode == "OFF" then
+        DebugLog("Skipped (mode=OFF)")
+        return
+    end
 
     local cleanTarget = NormalizeUnitName(sourceName)
-    if not cleanTarget then return end
+    if not cleanTarget then
+        DebugLog("Skipped (empty/secret sourceName)")
+        return
+    end
 
     if g.ignoreParty and IsInMyGroup(cleanTarget, sourceUnit) then
+        DebugLog("Skipped (ignoreParty):", cleanTarget, matchedAction)
         return
     end
 
@@ -351,9 +349,9 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
     local cooldownKey = safeKey or string.lower(cleanTarget)
     local now = GetTime()
 
-    -- Unified dedup key prevents CLEU + UNIT_AURA / RESURRECT_REQUEST double-fires
     local dedupKey = string.lower(cleanTarget) .. ":" .. tostring(category or "STANDARD")
     if recentEventDedup[dedupKey] and (now - recentEventDedup[dedupKey]) < 3.0 then
+        DebugLog("Skipped (3s dedup):", cleanTarget, matchedAction)
         return
     end
     recentEventDedup[dedupKey] = now
@@ -364,7 +362,7 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
         category = category,
         time = now,
     }
-    if ns.RefreshTargetHUD then ns:RefreshTargetHUD() end
+    if ns.RefreshTargetHUD then pcall(ns.RefreshTargetHUD, ns) end
 
     if mode == "MANUAL" then
         local displayName = (ns.GetUnitRPName and ns:GetUnitRPName(cleanTarget, true)) or cleanTarget
@@ -373,13 +371,18 @@ local function QueueGratitudeForHelper(sourceKey, sourceName, matchedAction, cat
     end
 
     if g.oncePerSession and sessionThanked[cooldownKey] and category == "STANDARD" then
+        DebugLog("Skipped (1x/Sess already thanked):", cleanTarget)
         return
     end
 
     local lastTime = recentThanks[cooldownKey] or 0
-    if category ~= "RES" and (now - lastTime) < (g.cooldown or 60) then
+    local cd = g.cooldown or 60
+    if category ~= "RES" and (now - lastTime) < cd then
+        DebugLog(string.format("Skipped (cooldown %.0fs left):", cd - (now - lastTime)), cleanTarget)
         return
     end
+
+    DebugLog("Queued auto-thank in 1.2s for:", cleanTarget, matchedAction, "mode=", mode)
 
     local function ExecuteAutoThank()
         local ok = ns:PerformThank(cleanTarget, matchedAction, false, category)
@@ -447,6 +450,7 @@ local function HandleCombatLogEventInternal()
     end
 
     if matchedAction then
+        DebugLog("CLEU matched:", sourceName, matchedAction, category)
         QueueGratitudeForHelper(sourceGUID, sourceName, matchedAction, category, nil)
     end
 end
@@ -479,8 +483,8 @@ local function SeedExistingPlayerAuras()
         local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HELPFUL")
         if not ok or not IsSafeValue(aura) or type(aura) ~= "table" then break end
         local id = SafeNumber(aura.auraInstanceID)
-        local exp = SafeNumber(aura.expirationTime) or 0
-        if id then
+        local exp = SafeNumber(aura.expirationTime)
+        if id and exp then
             knownAuraExpirations[id] = exp
         end
     end
@@ -503,7 +507,10 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
 
     local g = ns.db and ns.db.gratitude
     if not g or NormalizeGratitudeMode(g.mode) == "OFF" then return end
-    if InCombatLockdown and InCombatLockdown() then return end
+    if InCombatLockdown and InCombatLockdown() then
+        DebugLog("Skipped UNIT_AURA: in combat")
+        return
+    end
 
     local aurasToCheck = {}
 
@@ -511,8 +518,8 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
         for _, aura in ipairs(updateInfo.addedAuras) do
             if IsSafeValue(aura) and type(aura) == "table" then
                 local id = SafeNumber(aura.auraInstanceID)
-                local exp = SafeNumber(aura.expirationTime) or 0
-                if id then knownAuraExpirations[id] = exp end
+                local exp = SafeNumber(aura.expirationTime)
+                if id and exp then knownAuraExpirations[id] = exp end
                 table.insert(aurasToCheck, aura)
             end
         end
@@ -525,11 +532,14 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
             if id then
                 local okAura, aura = pcall(C_UnitAuras.GetAuraDataByAuraInstanceID, "player", id)
                 if okAura and IsSafeValue(aura) and type(aura) == "table" then
-                    local newExp = SafeNumber(aura.expirationTime) or 0
+                    local newExp = SafeNumber(aura.expirationTime)
                     local oldExp = knownAuraExpirations[id]
-                    knownAuraExpirations[id] = newExp
-                    -- Only trigger on a genuine duration refresh, not stack/tooltip ticks
-                    if oldExp and newExp > (oldExp + 1.5) then
+                    if newExp then
+                        knownAuraExpirations[id] = newExp
+                        if (not oldExp) or (newExp > (oldExp + 1.5)) then
+                            table.insert(aurasToCheck, aura)
+                        end
+                    else
                         table.insert(aurasToCheck, aura)
                     end
                 end
@@ -538,18 +548,26 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
     end
 
     for _, aura in ipairs(aurasToCheck) do
+        local spellName = SafeString(aura.name) or "buff"
+        local isExplicitDebuff = IsSafeValue(aura.isHelpful) and (aura.isHelpful == false)
         local sourceUnit = SafeString(aura.sourceUnit)
-        local isHelpful = SafeBool(aura.isHelpful)
         local duration = SafeNumber(aura.duration)
-        -- Skip passive pulsing auras (duration == 0, such as Paladin Auras / Totems)
-        if isHelpful and sourceUnit and (not duration or duration > 0) and IsFriendlyOtherPlayerUnit(sourceUnit) then
+
+        if isExplicitDebuff then
+            DebugLog("UNIT_AURA ignored (debuff isHelpful=false):", spellName)
+        elseif not sourceUnit then
+            DebugLog("UNIT_AURA ignored (sourceUnit nil/secret):", spellName)
+        elseif duration and duration == 0 then
+            DebugLog("UNIT_AURA ignored (passive duration=0):", spellName, sourceUnit)
+        elseif not IsFriendlyOtherPlayerUnit(sourceUnit) then
+            DebugLog("UNIT_AURA ignored (sourceUnit not friendly other player):", spellName, sourceUnit)
+        else
             local okName, rawCasterName = pcall(function()
                 return (GetUnitName and GetUnitName(sourceUnit, true)) or UnitName(sourceUnit)
             end)
             local okGuid, rawCasterGUID = pcall(UnitGUID, sourceUnit)
             local casterName = okName and SafeString(rawCasterName) or nil
             local casterGUID = okGuid and SafeString(rawCasterGUID) or nil
-            local spellName = SafeString(aura.name) or "buff"
 
             if casterName then
                 local category = ClassifySpellCategory("SPELL_AURA_APPLIED", spellName)
@@ -557,7 +575,11 @@ local function HandlePlayerAuraUpdateInternal(updateInfo)
                     QueueGratitudeForHelper(casterGUID, casterName, spellName, category, sourceUnit)
                 elseif g.thankBuffs then
                     QueueGratitudeForHelper(casterGUID, casterName, spellName, category, sourceUnit)
+                else
+                    DebugLog("UNIT_AURA ignored (thankBuffs=false):", casterName, spellName)
                 end
+            else
+                DebugLog("UNIT_AURA ignored (casterName unreadable/secret for unit):", sourceUnit, spellName)
             end
         end
     end
@@ -566,17 +588,27 @@ end
 function ns:InitGratitude()
     ns.db.gratitude = ns.db.gratitude or {}
     ns.db.gratitude.mode = NormalizeGratitudeMode(ns.db.gratitude.mode)
-    ns:CreateBindButton("PadRP_QuickThankButton", function() ns:QuickThankAction() end)
+    if ns.CreateBindButton then
+        pcall(ns.CreateBindButton, ns, "PadRP_QuickThankButton", function() ns:QuickThankAction() end)
+    end
 
-    SeedExistingPlayerAuras()
+    pcall(SeedExistingPlayerAuras)
 
     local frame = CreateFrame("Frame")
-    frame:RegisterEvent("PLAYER_ENTERING_WORLD")
-    frame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
-    frame:RegisterEvent("UNIT_AURA")
-    frame:RegisterEvent("RESURRECT_REQUEST")
-    frame:RegisterEvent("CONFIRM_SUMMON")
-    frame:RegisterEvent("ADDON_ACTION_BLOCKED")
+    local events = {
+        "PLAYER_ENTERING_WORLD",
+        "COMBAT_LOG_EVENT_UNFILTERED",
+        "UNIT_AURA",
+        "RESURRECT_REQUEST",
+        "CONFIRM_SUMMON",
+        "ADDON_ACTION_BLOCKED",
+    }
+    for _, ev in ipairs(events) do
+        local okReg, errReg = pcall(frame.RegisterEvent, frame, ev)
+        if not okReg then
+            DebugLog("RegisterEvent blocked/failed for", ev, tostring(errReg))
+        end
+    end
 
     frame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "ADDON_ACTION_BLOCKED" then

@@ -1,13 +1,24 @@
 local addonName, ns = ...
 ns.AddonName = addonName
 
-BINDING_HEADER_PADRP = "PadRP (Controller)"
-BINDING_NAME_CLICK_PadRP_ToggleUIButton_LeftButton = "Open / Close PadRP Menu"
-BINDING_NAME_CLICK_PadRP_QuickThankButton_LeftButton = "Quick Thank Target / Last Helper"
-BINDING_NAME_CLICK_PadRP_InspectTargetButton_LeftButton = "Inspect Target RP & Action Deck"
-BINDING_NAME_CLICK_PadRP_ToggleICButton_LeftButton = "Toggle IC / OOC Status"
-BINDING_NAME_CLICK_PadRP_CycleWalkUpButton_LeftButton = "Cycle Walk-Up RP Flag (Open / Ask / Closed)"
-BINDING_NAME_CLICK_PadRP_ToggleWalkButton_LeftButton = "Toggle RP Walk / Run Speed"
+if type(_G.BINDING_HEADER_PADRP) ~= "string" then
+    _G.BINDING_HEADER_PADRP = "PadRP (Controller)"
+end
+
+local BINDING_CLICK_LABELS = {
+    BINDING_NAME_CLICK_PadRP_ToggleUIButton_LeftButton = "Open / Close PadRP Menu",
+    BINDING_NAME_CLICK_PadRP_QuickThankButton_LeftButton = "Quick Thank Target / Last Helper",
+    BINDING_NAME_CLICK_PadRP_InspectTargetButton_LeftButton = "Inspect Target RP & Action Deck",
+    BINDING_NAME_CLICK_PadRP_ToggleICButton_LeftButton = "Toggle IC / OOC Status",
+    BINDING_NAME_CLICK_PadRP_CycleWalkUpButton_LeftButton = "Cycle Walk-Up RP Flag (Open / Ask / Closed)",
+    BINDING_NAME_CLICK_PadRP_ToggleWalkButton_LeftButton = "Toggle RP Walk / Run Speed",
+}
+
+for globalName, labelText in pairs(BINDING_CLICK_LABELS) do
+    if type(_G[globalName]) ~= "string" then
+        _G[globalName] = labelText
+    end
+end
 
 local defaultSettings = {
     ui = {
@@ -17,6 +28,8 @@ local defaultSettings = {
         theme = "MODERN",
         highContrastFocus = false,
         showTargetHUD = true,
+        toastHoldDuration = 0.0,
+        toastFadeDuration = 0.5,
         rpTooltip = true,
         nameplateClassColors = true,
         nameplateStatusTags = true,
@@ -48,26 +61,31 @@ local defaultSettings = {
         ignoreParty = false,
         useRPNames = true,
         icPhrases = {
-            "nods respectfully to %name, grateful for the %spell.",
-            "offers %name a quiet word of thanks for their %spell.",
-            "inclines their head toward %name in appreciation of the %spell.",
+            "lingers a moment to offer %name a quiet, appreciative nod as the %spell settles.",
+            "glances back toward %name with a brief, genuine smile for the %spell.",
+            "steadies their posture as the %spell takes hold, nodding warmly to %name.",
+            "pauses just long enough to give %name a respectful nod for the %spell.",
         },
         oocPhrases = {
-            "Thanks for the %spell, %name!",
-            "Appreciate the %spell, %name - safe travels!",
+            "Appreciate the follow-up on that %spell, %name!",
+            "Thanks again for the %spell, %name—good looking out!",
+            "Much obliged for the %spell, %name, catch you around!",
             "Cheers for the %spell, %name!",
         },
         resPhrases = {
-            "draws a sharp breath as %name's %spell pulls them back from the brink.",
-            "steadies themselves and offers %name a deeply grateful nod for the %spell.",
+            "draws a slow, steadying breath as %name's %spell brings them back, meeting %name's eyes in thanks.",
+            "staggers upright from the %spell and gives %name a weary, grateful nod.",
+            "takes a grounded breath as the %spell takes hold, nodding earnestly to %name.",
         },
         summonPhrases = {
-            "steps through the swirling rift, nodding to %name in thanks for the %spell.",
-            "brushes off the planar dust and thanks %name for the %spell.",
+            "steps through the rift from %name's %spell, nodding in thanks as they get their bearings.",
+            "brushes off the lingering pull of %name's %spell and offers a grateful nod.",
+            "finds their footing after the %spell and gives %name a quick nod of thanks.",
         },
         specialPhrases = {
-            "accepts the %spell with a grateful nod toward %name.",
-            "raises a hand in thanks to %name for the timely %spell.",
+            "pauses to give %name a clean, appreciative nod for the timely %spell.",
+            "acknowledges %name with a brief nod as the %spell comes through.",
+            "offers %name a quick nod of thanks for the %spell.",
         },
     },
     currentlyPresets = {
@@ -79,6 +97,8 @@ local defaultSettings = {
         "Busy / In combat.",
     },
 }
+
+ns.defaultSettings = defaultSettings
 
 local DEFAULT_GLANCE_ICONS = {
     "INV_Misc_Book_09",
@@ -605,7 +625,7 @@ local function InitRPChatFilter()
         "CHAT_MSG_PARTY_LEADER",
     }
     for _, ev in ipairs(chatEvents) do
-        ChatFrame_AddMessageEventFilter(ev, RPChatFilter)
+        pcall(ChatFrame_AddMessageEventFilter, ev, RPChatFilter)
     end
 end
 
@@ -636,12 +656,11 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         SanitizeList(ns.db.gratitude.summonPhrases)
         SanitizeList(ns.db.gratitude.specialPhrases)
 
-        if ns.ApplyTheme then ns:ApplyTheme() end
+        if ns.ApplyTheme then pcall(ns.ApplyTheme, ns) end
     elseif event == "PLAYER_LOGIN" then
         local charKey = ns:GetPlayerCharKey()
         local bucket = GetCharProfileBucket(charKey)
 
-        -- One-time migration if this character bucket has no profiles yet
         if next(bucket.profiles) == nil and type(ns.db.profiles) == "table" then
             local legacyId = bucket.activeProfileId or (ns.db.activeProfileByChar and ns.db.activeProfileByChar[charKey])
             if not legacyId and type(ns.db.activeProfileByChar) == "table" then
@@ -690,32 +709,39 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         BindProfileSettings(ns.profile)
         ns:SnapshotActiveProfile()
 
-        if ns.ApplyTheme then ns:ApplyTheme() end
-        if ns.InitMSPProtocol then ns:InitMSPProtocol() end
-        if ns.InitNameplates then ns:InitNameplates() end
-        if ns.InitGratitude then ns:InitGratitude() end
-        if ns.InitTargetHUD then ns:InitTargetHUD() end
-        if ns.InitControllerUI then ns:InitControllerUI() end
-        if ns.InitDossierWindow then ns:InitDossierWindow() end
-        if ns.InitFlyoutWheel then ns:InitFlyoutWheel() end
-        if ns.ApplyTheme then ns:ApplyTheme() end
-        InitRPChatFilter()
+        local initSteps = {
+            ns.ApplyTheme,
+            ns.InitMSPProtocol,
+            ns.InitNameplates,
+            ns.InitGratitude,
+            ns.InitTargetHUD,
+            ns.InitControllerUI,
+            ns.InitDossierWindow,
+            ns.InitFlyoutWheel,
+            ns.ApplyTheme,
+        }
+        for _, fn in ipairs(initSteps) do
+            if type(fn) == "function" then
+                pcall(fn, ns)
+            end
+        end
+        pcall(InitRPChatFilter)
 
-        ns:CreateBindButton("PadRP_ToggleICButton", function()
+        pcall(ns.CreateBindButton, ns, "PadRP_ToggleICButton", function()
             local isIC = ns:ToggleICOOC()
             print("|cff8ab4f8[PadRP]|r Status: " .. (isIC and "|cff81c995In Character (IC)|r" or "|cfff28b82Out of Character (OOC)|r"))
             if ns.RefreshControllerUI then ns:RefreshControllerUI() end
             if ns.RefreshMinimapButton then ns:RefreshMinimapButton() end
         end)
 
-        ns:CreateBindButton("PadRP_CycleWalkUpButton", function()
+        pcall(ns.CreateBindButton, ns, "PadRP_CycleWalkUpButton", function()
             local code = ns:CycleWalkUpStatus()
             print("|cff8ab4f8[PadRP]|r Walk-Up Flag: |cfffdd663" .. ns:GetWalkUpLabel(code) .. "|r")
             if ns.RefreshControllerUI then ns:RefreshControllerUI() end
             if ns.RefreshMinimapButton then ns:RefreshMinimapButton() end
         end)
 
-        ns:CreateBindButton("PadRP_ToggleWalkButton", function()
+        pcall(ns.CreateBindButton, ns, "PadRP_ToggleWalkButton", function()
             ns:PlayUISound()
             if ns.ShowStatusToast then
                 ns:ShowStatusToast("Bind Walk/Run directly in WoW Movement Keys.")
@@ -723,7 +749,7 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         end)
 
         local loadedLabel = (ns.profile.firstName and ns.profile.firstName ~= "") and ns.profile.firstName or (ns.profile.profileName or UnitName("player"))
-        print("|cff8ab4f8[PadRP]|r PadRP Suite v1.3.3 loaded. Profile: |cfffdd663" .. loadedLabel .. "|r.")
+        print("|cff8ab4f8[PadRP]|r PadRP Suite v1.3.4 loaded. Profile: |cfffdd663" .. loadedLabel .. "|r.")
     elseif event == "PLAYER_LOGOUT" then
         ns:SnapshotActiveProfile()
     elseif event == "PLAYER_FLAGS_CHANGED" and arg1 == "player" then
@@ -763,7 +789,6 @@ local function ResetCameraCVarsFallback()
     print("|cff8ab4f8[PadRP]|r Restored GamePad camera speed.")
 end
 
--- Unified /padrp and /padtoggle slash command router across all PadRP modules
 function ns:HandleSlashCommand(msg)
     local raw = strtrim(tostring(msg or ""))
     local cmd, rest = raw:match("^(%S+)%s*(.-)$")
