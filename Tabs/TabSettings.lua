@@ -37,9 +37,6 @@ local function CycleStandingStyle()
 end
 
 function mod.Build(p7)
-    local mf = UI.mainFrame
-    local M3 = ns.M3
-
     p7.scaleMinusBtn = ns:CreateMaterialButton(p7, "Scale -", 64, 28, 16, -14, nil, function()
         ns.db.ui.scale = math.max(0.8, (ns.db.ui.scale or 1.0) - 0.05)
         ns:RefreshControllerUI()
@@ -147,47 +144,11 @@ function mod.Build(p7)
         ns:RefreshControllerUI()
     end)
 
-    p7.openExpBtn = ns:CreateMaterialButton(p7, "Export / Import Profile String", 280, 30, 16, -326, "PRIMARY", function()
-        UI:CommitModifiedBoxesToProfile(false)
-        if mf and mf.exportModal then
-            mf.exportModal.box:SetCleanText(ns:ExportCurrentProfileString())
-            mf.exportModal:Show()
-            ns:FocusFirstInScope()
-        end
-    end)
-
-    p7.devModeBtn = ns:CreateMaterialButton(p7, "", 280, 30, 308, -326, nil, function()
+    p7.devModeBtn = ns:CreateMaterialButton(p7, "", 572, 30, 16, -326, nil, function()
         ns.db.ui.devMode = not ns.db.ui.devMode
         ns:RefreshControllerUI()
         ns:ShowStatusToast(ns.db.ui.devMode and "Developer Mode enabled (Dev Console unlocked)" or "Developer Mode hidden")
     end)
-
-    local expModal = CreateFrame("Frame", nil, p7, "BackdropTemplate")
-    expModal:SetSize(540, 260)
-    expModal:SetPoint("CENTER", p7, "CENTER", 0, 0)
-    expModal:SetFrameLevel(p7:GetFrameLevel() + 30)
-    ns:ApplySurface(expModal, M3.surfaceDim, M3.primary)
-    ns:EnableClipping(expModal)
-    expModal:EnableMouse(true)
-    expModal:Hide()
-    ns:CreateMaterialButton(expModal, "X", 28, 24, 500, -8, "CORAL", function() expModal:Hide(); ns:SetControllerFocus(p7.openExpBtn) end)
-    expModal.box = ns:CreateScrollableTextEditor(expModal, "Paste a PADRP5~ or PADRP4~ profile string here...", 16, -40, 508, 165)
-    ns:CreateMaterialButton(expModal, "Highlight String for Copy", 248, 30, 16, -216, "AMBER", function()
-        expModal.box:SetCleanText(ns:ExportCurrentProfileString())
-        expModal.box.editBox:HighlightText()
-        expModal.box.editBox:SetFocus()
-    end)
-    ns:CreateMaterialButton(expModal, "Import String as New Profile", 248, 30, 276, -216, "MINT", function()
-        local ok, msg = ns:ImportProfileString(strtrim(expModal.box:GetText() or ""))
-        if ok then
-            expModal:Hide()
-            ns:SetControllerFocus(p7.openExpBtn)
-            ns:ShowStatusToast("Imported: " .. msg)
-        else
-            ns:ShowStatusToast(msg or "Import failed")
-        end
-    end)
-    if mf then mf.exportModal = expModal end
 end
 
 function mod.Layout(p7)
@@ -210,19 +171,18 @@ function mod.Layout(p7)
         { -220, p7.combatBtn,  p7.soundBtn },
         { -254, p7.partyBtn,   p7.rpNameBtn },
         { -288, p7.chatRPBtn,  p7.afkOOCBtn },
-        { -326, p7.openExpBtn, p7.devModeBtn },
     }
     for _, row in ipairs(pairs7) do
-        if row[3] then
-            UI:LayoutRow(p7, row[1], {
-                { w = row[2], weight = 1 },
-                { w = row[3], weight = 1 },
-            }, 16, 16, 12)
-        else
-            UI:LayoutRow(p7, row[1], {
-                { w = row[2], weight = 1 },
-            }, 16, 16, 12)
-        end
+        UI:LayoutRow(p7, row[1], {
+            { w = row[2], weight = 1 },
+            { w = row[3], weight = 1 },
+        }, 16, 16, 12)
+    end
+
+    if p7.devModeBtn then
+        UI:LayoutRow(p7, -326, {
+            { w = p7.devModeBtn, weight = 1 },
+        }, 16, 16, 12)
     end
 end
 
