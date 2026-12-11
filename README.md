@@ -1,91 +1,77 @@
 # PadRP
 
-A controller-first roleplay suite for World of Warcraft.
+A controller-first roleplay addon built around **WoW: Forever** and **Blizzard's built-in Gamepad UI** (also tagged for Retail, and works fine with mouse and keyboard).
 
-PadRP is designed for players who want a smooth, low-friction RP experience on a gamepad, Steam Deck, or couch setup—without giving up full profile customization or compatibility with the rest of the RP community. *(Works seamlessly with mouse & keyboard too!)*
+I made PadRP because I play on a controller and got tired of fighting mouse-heavy RP sheets. It gives you D-pad/bumper navigation for your profile, a radial wheel for emotes and rolls, and full **LibMSP** compatibility so you can read and share profiles with **TRP3**, **MRP**, and **XRP** users. Extra UI pieces (nameplates, tooltips, target HUD, chat tags, gratitude) can be toggled off in Settings if you already use other addons for them.
 
-> **Client & Controller UI Note:** PadRP is built primarily around **WoW: Forever** and **Blizzard's built-in Controller / Gamepad UI**. While it works with mouse & keyboard as well, running PadRP on other WoW client versions or with Blizzard's controller UI disabled has not been thoroughly tested yet and may encounter edge cases or Lua errors.
+***
 
-## Why PadRP?
+### Known Issues
 
-Traditional RP addons are built around mouse-heavy character sheets and dozens of keybinds. PadRP rethinks the RP workflow for controllers:
+-   **Party-Leave & `BuffFrame` Taint Error (Investigating):** Leaving a party can still block group actions and trigger a Blizzard UI taint error (`Blizzard_BuffFrame/BuffFrame.lua:1338: attempt to compare field 'expirationTime' (a secret number value, while execution tainted by 'PadRP')`). Still tracking down the root cause.
 
-* **Native Gamepad Navigation:** Navigate tabs, lists, profiles, and dossiers using `[LB]`/`[RB]`, D-pad, `[A]` to select, and `[B]` to go back.
-* **Cross-Addon Compatibility (MSP):** Powered by the Mary Sue Protocol (`LibMSP`), PadRP communicates directly with Total RP 3 (TRP3), MyRolePlay (MRP), XRP, and other MSP-compatible addons. You can read their profiles, and they can read yours.
-* **Zero Setup Clutter:** Everything you need for everyday roleplay is ready out of the box—no extra modules or complex configuration required.
+_Note on Clients:_ Built and tested primarily on **WoW: Forever** with Blizzard's Gamepad UI turned on. Mouse & keyboard work, but running on other WoW flavors or with Gamepad UI disabled hasn't been as heavily tested yet.
 
-## Main Features
+***
 
-### 360° RP Flyout Wheel
-A multi-page radial wheel built for mid-stride RP on a controller (aim with the Right Stick or D-Pad, flip pages with `[LB]`/`[RB]`, confirm with `[A]`, back with `[B]`):
-* **RP Status Hub:** Toggle IC / OOC, change Walk-Up status (Welcome / Ask First / Closed), swap "Currently" presets, `/sit`, inspect target profiles, set target standing, or open the main PadRP menu.
-* **Base Emotes:** Ships with 16 starter emotes ready to go, plus a searchable catalog of 150+ WoW emotes you can toggle on/off and customize with your own icons in the Emotes tab.
-* **Custom RP Lines (`/e`, `/s`, `/y`):** Create and trigger custom emotes, says, and yells with `%name` and `%target` token substitution.
-* **Target Standing & Dice Roller:** Quickly tag your current player target's standing (Ally, Friendly, Neutral, Acquaintance, Marked, Unfriendly, Rival) or roll d20, d100, d12, d10, d8, d6, d4, and Coin Flip without typing `/roll`.
-* **Spoken Language Toggle:** Cycle known spoken languages directly from the second wheel page (`RP & Tools (2/2)`) or via `/padrp lang`.
+### What's Included
 
-### Character Profiles & Dossier
-* **Per-Character Profiles & Editor:** Profiles are isolated per character, letting you customize identity, titles, custom colors, RP style preferences, First Glances (up to 5 slots with custom icons), appearance, OOC notes, and backstory/history.
-* **Profile Manager:** Create, switch, cycle, back up, and share profiles via export/import strings.
-* **RP Directory:** Keep track of characters you've encountered, organized by standing (with per-character standings and account-wide notes).
-* **Player Dossier:** Inspect other players' full RP profiles in a clean, controller-friendly window—also accessible from player unit context menus.
+**Gamepad Navigation & MSP Compatibility**
 
-### World & Target Views
-* **Enhanced Tooltips:** TRP3-style player tooltips showing RP names, titles, IC/OOC status, walk-up flags, and standing.
-* **Target HUD Toast:** Optional floating notification when targeting or hovering over RP players for quick profile inspection.
-* **Friendly Nameplates:** Optional RP names, class colors, `IC | OOC` status tags, standing style options, and color-grouping modes directly on friendly nameplates.
+-   Navigate menus, tabs, lists, and dossiers with `[LB]`/`[RB]`, D-pad, `[A]` to select, and `[B]` to go back.
+-   Uses **LibMSP / Chomp** to communicate directly with Total RP 3, MyRolePlay, XRP, and other MSP addons.
 
-### Gratitude Studio
-* Automatically detects helpful buffs, heals, resurrections, summons, and portals from other players.
-* Respond automatically or on-demand via **Quick Thank** using customizable IC, OOC, resurrection, summon, and special phrase pools—with built-in cooldowns and anti-spam protection.
+**360° RP Flyout Wheel**
 
-### RP Chat Tools *(In Active Playtesting)*
-* Display RP names in chat (`chatRPNames`).
-* Automatic long-message splitting with `...` continuation markers.
-* Character name / nickname mention alerts and `[Target]` chat highlighting.
-* Quick spoken-language cycling (`/padrp lang` and Flyout Wheel).
+-   Aim with the Right Stick or D-pad, flip pages with `[LB]`/`[RB]`, confirm with `[A]`, close with `[B]`.
+-   **Status & Quick Actions:** Toggle IC/OOC, cycle Walk-Up status (Welcome / Ask First / Closed), swap "Currently" presets, trigger **Quick Thank** (with live helper/target status previews), inspect your target's profile, set target standing, or open the main menu.
+-   **Emotes & Custom Lines:** 16 starter emotes plus a searchable list of 150+ WoW emotes with custom icon support, plus custom `/e`, `/s`, and `/y` lines using `%name` and `%target` tokens.
+-   **Dice Roller & Languages:** Built-in d20, d100, d12, d10, d8, d6, d4, and Coin Flip, plus a spoken-language toggle on page 2 (or `/padrp lang`).
 
-## Installation
+**Profiles, Directory & Dossier**
 
-1. Download the latest release of **PadRP**.
-2. Extract the `PadRP` folder into your World of Warcraft addons directory:
+-   Per-character profiles covering identity, titles, custom colors, RP preferences, up to 5 First Glances with custom icons, appearance, OOC notes, and backstory.
+-   Profile Manager to create, switch, cycle, and back up characters locally.
+-   RP Directory organized by standing (per-character standings with account-wide notes) and a controller-friendly Dossier window for reading other players' profiles.
 
-```text
-World of Warcraft\_retail_\Interface\AddOns\PadRP
-```
+**Optional World, Chat & Gratitude Tools**
 
-3. Restart World of Warcraft (or type `/reload` when updating existing `.lua` files; do a full client restart if adding new files or editing `Bindings.xml`).
+-   **Tooltips & Target HUD:** TRP3-style player tooltips (RP name, title, IC/OOC, walk-ups, standing) and an optional floating Target HUD toast with configurable hold and fade-out timing.
+-   **Friendly Nameplates:** Optional RP names, class colors, IC/OOC tags, and standing markers.
+-   **Chat Tools:** Optional RP names in chat, character/nickname mention pings, `[Target]` speaker tags, and spoken-language cycling (`/padrp lang`).
+-   **Gratitude:** Automatically responds with `/thank` on qualifying buffs, heals, resurrections, summons, and portals/cooldowns, while letting manual **Quick Thank** presses send custom `/e` lines from dedicated `IC`, `OOC`, `Res`, `Summon`, and `Special` phrase pools (with cooldowns, a **No Party** toggle, and a **Reset Pool** button). Enabling **Friendly Player Nameplates (`Shift+V`)** also helps resolve nearby casters for untargeted buffs when combat-log data is restricted.
 
-## Getting Started & Controls
+***
 
-### Slash Commands
+### Installation
 
-| Command | Action |
-| :--- | :--- |
-| `/padrp` or `/padtoggle` | Open or close the main PadRP menu |
-| `/padwheel` or `/padrp wheel` | Open or close the 360° RP Flyout Wheel |
-| `/padrp lang` | Cycle spoken chat language across chat edit boxes |
-| `/padrp minimap` | Reset or toggle the minimap button |
-| `/padrp scan` | Manually scan nearby players for RP profiles |
-| `/padrp resetcam` | Restore gamepad camera speed if the wheel was interrupted |
+1.  Install via the CurseForge app, or download the latest `.zip` and extract the `PadRP` folder into your WoW `Interface\AddOns\` directory (so `Interface\AddOns\PadRP\PadRP.toc` exists).
+2.  Restart WoW or type `/reload`.
 
-### Controller Keybindings & Macro Tip
+***
 
-Open **Options → Keybindings → AddOns → PadRP** to bind PadRP actions to a single button:
-* Open / Close RP Flyout Wheel
-* Open / Close Main Menu
-* Toggle IC / OOC
-* Cycle Walk-Up Status
-* Sit / Rest (`/sit`)
-* Quick Thank Helper
-* Inspect Target RP
+### Slash Commands & Keybindings
 
-> **Tip for Trigger Combos & Macros (Native Gamepad):** WoW's built-in Keybindings menu only accepts a single controller button per bind. If you want to open the Flyout Wheel with a trigger combo (like `LT` + a button) or trigger spoken-language cycling from a bar or layer, create a simple WoW macro—such as `/padwheel` or `/padrp lang`—and place it on an action bar slot on your trigger layer.
+| Command                                                        | Action                                                    |
+| -------------------------------------------------------------- | --------------------------------------------------------- |
+| <code>/padrp</code> or <code>/padtoggle</code>                 | Open or close the main PadRP menu                         |
+| <code>/padwheel</code> or <code>/padrp wheel</code>            | Open or close the 360° RP Flyout Wheel                    |
+| <code>/padrp thank</code> or <code>/padrp quickthank</code> | Trigger **Quick Thank** for your target or recent helper |
+| <code>/padrp lang</code>                                       | Cycle spoken chat language                                |
+| <code>/padrp fetch &lt;Name&gt;</code>                         | Pull a player's latest MSP/TRP3 profile remotely          |
+| <code>/padrp open &lt;Name&gt;</code>                          | Fetch and open a player's Dossier by name or target       |
+| <code>/padrp scan</code>                                       | Manually scan nearby players for RP profiles              |
+| <code>/padrp minimap</code>                                    | Toggle or reset the minimap button                        |
+| <code>/padrp resetcam</code>                                   | Restore gamepad camera speed if the wheel was interrupted |
 
-## Solo-Dev Note
+Open **Options → Keybindings → AddOns → PadRP** to bind the Flyout Wheel, Main Menu, IC/OOC toggle, Walk-Up cycle, Quick Thank, or Inspect Target to a single button.
 
-PadRP was prototyped and built by one developer out of a love for roleplaying on a controller—with **WoW: Forever** and **Blizzard's controller UI** as the primary test environment. If you run into a bug, test outside that setup and hit a Lua error, have a Steam Deck / gamepad quirk to report, or have an idea for future updates, feel free to open an issue or leave a comment where you downloaded the addon.
+**Trigger Combo Tip:** WoW's Keybindings menu only allows one controller button per bind. If you want a trigger combo (like `LT + button`) to open the wheel or cycle languages, drop a macro with `/padwheel` or `/padrp lang` onto an action bar slot on your trigger layer.
 
-Thanks for trying out PadRP—have fun out there!
+***
 
-You can find me in game on Forever's RP Servers: **Malachar Grey**
+### Solo-Dev Note
+
+PadRP is a solo project built out of wanting a better way to RP on a controller. If you hit a bug, run into a Steam Deck / gamepad quirk, or have a suggestion, drop a comment or open an issue.
+
+Thanks for trying it out—you can find me in-game on Forever's RP servers as **Malachar Grey** or **Nythra Gloomwhisper**.
